@@ -1,0 +1,17 @@
+services:
+  studyroom:
+    build: .
+    container_name: virtual-study-room
+    ports:
+      - "${PORT:-3001}:3001"
+    environment:
+      - PORT=3001
+      - JWT_SECRET=${JWT_SECRET:-change-me-in-production}
+      - LIBSQL_URL=${LIBSQL_URL:-file:/app/data/studyroom.db}
+      - LIBSQL_AUTH_TOKEN=${LIBSQL_AUTH_TOKEN:-}
+    volumes:
+      - studyroom-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  studyroom-data:
