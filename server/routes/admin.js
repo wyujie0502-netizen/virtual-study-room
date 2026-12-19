@@ -1,5 +1,5 @@
 const express = require('express');
-const { stmts } = require('../db');
+const { stmts, toPublicRoom } = require('../db');
 const { authMiddleware, adminMiddleware } = require('../middleware/auth');
 
 const router = express.Router();
@@ -11,7 +11,7 @@ router.use(adminMiddleware);
 // GET /api/admin/rooms — 列出所有房间（含私密、含成员详情）
 router.get('/rooms', async (req, res) => {
   const rooms = await stmts.findAllRooms();
-  res.json({ rooms });
+  res.json({ rooms: rooms.map(toPublicRoom) });
 });
 
 // DELETE /api/admin/rooms/:id — 强制关闭任意房间

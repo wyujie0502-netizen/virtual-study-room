@@ -12,6 +12,18 @@ const isLocal = dbUrl.startsWith('file:');
 console.log(`[数据库] 连接模式: ${isLocal ? '本地 SQLite' : 'Turso 云端'}`);
 console.log(`[数据库] ${dbUrl}`);
 
+// 房间对象对外输出前统一脱敏：永远不返回 password_hash，只保留 has_password(0/1)
+function toPublicRoom(room) {
+  if (!room) return room;
+  const pub = { ...room };
+  pub.has_password = room.password_hash ? 1 : (room.has_password ? 1 : 0);
+  delete pub.password_hash;
+  return pub;
+}
+
+// 统一按北京时间（UTC+8）划分「自然日」，避免跨时区/UTC 日期错位
+const TZ_SHIFT = "'+8 hours'";
+
 // ==================== 数据库初始化（异步） ====================
 async function initDB() {
   // 建表（使用 CREATE TABLE IF NOT EXISTS 保证幂等）
@@ -89,7 +101,7 @@ async function initDB() {
   console.log('[数据库] 初始化完成');
 }
 
-// ==================== 预编译查询方法（异步） ====================
+// ==================== 查询方法封装（异步，逐条参数化执行） ====================
 const stmts = {
   // ---- Users ----
   findUserByNickname: async (nickname) => {
@@ -117,11 +129,14 @@ const stmts = {
   },
 
   // ---- Rooms ----
+  // 注意：以下查询不返回 password_hash（只给 has_password），需要校验密码的内部逻辑请用 findRoomById 并自行脱敏
   findRoomById: async (id) => {
     const r = await client.execute({
       sql: `
-        SELECT r.*, u.nickname AS creator_nickname,
-          (SELECT COUNT(*) FROM room_members WHERE room_id = r.id) AS member_count
+        SELECT r.id, r.name, r.is_private, r.password_hash, r.creator_id, r.created_at,
+          u.nickname AS creator_nickname,
+          (SELECT COUNT(*) FROM room_members WHERE room_id = r.id) AS member_count,
+          CASE WHEN r.password_hash IS NOT NULL AND r.password_hash != '' THEN 1 ELSE 0 END AS has_password
         FROM rooms r
         JOIN users u ON r.creator_id = u.id
         WHERE r.id = ?
@@ -133,7 +148,7 @@ const stmts = {
   findPublicRooms: async () => {
     // 公开房间 + 有密码的私密房间（对所有人可见）
     const r = await client.execute(`
-      SELECT r.*, u.nickname AS creator_nickname,
+      SELECT r.id, r.name, r.is_private, r.creator_id, r.created_at, u.nickname AS creator_nickname,
         (SELECT COUNT(*) FROM room_members WHERE room_id = r.id) AS member_count,
         CASE WHEN r.password_hash IS NOT NULL AND r.password_hash != '' THEN 1 ELSE 0 END AS has_password
       FROM rooms r
@@ -146,7 +161,7 @@ const stmts = {
   findRoomByCreator: async (userId) => {
     const r = await client.execute({
       sql: `
-        SELECT r.*, u.nickname AS creator_nickname,
+        SELECT r.id, r.name, r.is_private, r.creator_id, r.created_at, u.nickname AS creator_nickname,
           (SELECT COUNT(*) FROM room_members WHERE room_id = r.id) AS member_count,
           CASE WHEN r.password_hash IS NOT NULL AND r.password_hash != '' THEN 1 ELSE 0 END AS has_password
         FROM rooms r
@@ -160,8 +175,9 @@ const stmts = {
   },
   findAllRooms: async () => {
     const r = await client.execute(`
-      SELECT r.*, u.nickname AS creator_nickname,
-        (SELECT COUNT(*) FROM room_members WHERE room_id = r.id) AS member_count
+      SELECT r.id, r.name, r.is_private, r.creator_id, r.created_at, u.nickname AS creator_nickname,
+        (SELECT COUNT(*) FROM room_members WHERE room_id = r.id) AS member_count,
+        CASE WHEN r.password_hash IS NOT NULL AND r.password_hash != '' THEN 1 ELSE 0 END AS has_password
       FROM rooms r
       JOIN users u ON r.creator_id = u.id
       ORDER BY r.created_at DESC
@@ -210,6 +226,18 @@ const stmts = {
     });
     return { lastInsertRowid: r.lastInsertRowid ? Number(r.lastInsertRowid) : null };
   },
+  // 仅当房间人数 < 8 时才插入（单条 SQL 内完成计数+插入，避免并发超员）
+  insertRoomMemberIfSpace: async (roomId, userId, status, maxMembers = 8) => {
+    const r = await client.execute({
+      sql: `
+        INSERT INTO room_members (room_id, user_id, status)
+        SELECT ?, ?, ?
+        WHERE (SELECT COUNT(*) FROM room_members WHERE room_id = ?) < ?
+      `,
+      args: [roomId, userId, status, roomId, maxMembers],
+    });
+    return { changes: r.rowsAffected, lastInsertRowid: r.lastInsertRowid ? Number(r.lastInsertRowid) : null };
+  },
   deleteRoomMember: async (roomId, userId) => {
     const r = await client.execute({
       sql: 'DELETE FROM room_members WHERE room_id = ? AND user_id = ?',
@@ -246,10 +274,13 @@ const stmts = {
     return { changes: r.rowsAffected };
   },
   deleteRoom: async (id) => {
-    await client.execute({ sql: 'DELETE FROM chat_messages WHERE room_id = ?', args: [id] });
-    await client.execute({ sql: 'DELETE FROM focus_sessions WHERE room_id = ?', args: [id] });
-    await client.execute({ sql: 'DELETE FROM room_members WHERE room_id = ?', args: [id] });
-    await client.execute({ sql: 'DELETE FROM rooms WHERE id = ?', args: [id] });
+    // 4 条删除放进同一个事务（libsql batch），要么全成功要么全回滚
+    await client.batch([
+      { sql: 'DELETE FROM chat_messages WHERE room_id = ?', args: [id] },
+      { sql: 'DELETE FROM focus_sessions WHERE room_id = ?', args: [id] },
+      { sql: 'DELETE FROM room_members WHERE room_id = ?', args: [id] },
+      { sql: 'DELETE FROM rooms WHERE id = ?', args: [id] },
+    ], 'write');
   },
 
   // ---- Focus Sessions ----
@@ -288,7 +319,7 @@ const stmts = {
       sql: `
         SELECT COALESCE(SUM(duration_seconds), 0) AS total_seconds
         FROM focus_sessions
-        WHERE user_id = ? AND date(start_time) = ?
+        WHERE user_id = ? AND date(start_time, ${TZ_SHIFT}) = ?
       `,
       args: [userId, date],
     });
@@ -297,10 +328,10 @@ const stmts = {
   getUserWeeklyFocus: async (userId) => {
     const r = await client.execute({
       sql: `
-        SELECT date(start_time) AS date, SUM(duration_seconds) AS total_seconds
+        SELECT date(start_time, ${TZ_SHIFT}) AS date, SUM(duration_seconds) AS total_seconds
         FROM focus_sessions
-        WHERE user_id = ? AND start_time >= date('now', '-6 days')
-        GROUP BY date(start_time)
+        WHERE user_id = ? AND date(start_time, ${TZ_SHIFT}) >= date('now', ${TZ_SHIFT}, '-6 days')
+        GROUP BY date(start_time, ${TZ_SHIFT})
         ORDER BY date ASC
       `,
       args: [userId],
@@ -309,7 +340,7 @@ const stmts = {
   },
   getUserFocusDays: async (userId) => {
     const r = await client.execute({
-      sql: 'SELECT DISTINCT date(start_time) AS date FROM focus_sessions WHERE user_id = ? ORDER BY date DESC',
+      sql: `SELECT DISTINCT date(start_time, ${TZ_SHIFT}) AS date FROM focus_sessions WHERE user_id = ? ORDER BY date DESC`,
       args: [userId],
     });
     return r.rows;
@@ -360,4 +391,4 @@ const stmts = {
   },
 };
 
-module.exports = { initDB, stmts, client };
+module.exports = { initDB, stmts, client, toPublicRoom };

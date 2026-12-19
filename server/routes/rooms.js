@@ -1,6 +1,6 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
-const { stmts } = require('../db');
+const { stmts, toPublicRoom } = require('../db');
 const { authMiddleware } = require('../middleware/auth');
 
 const router = express.Router();
@@ -19,7 +19,7 @@ router.get('/', async (req, res) => {
   for (const r of publicRooms) roomMap.set(r.id, r);
   for (const r of privateRooms) roomMap.set(r.id, r);
 
-  res.json({ rooms: Array.from(roomMap.values()) });
+  res.json({ rooms: Array.from(roomMap.values()).map(toPublicRoom) });
 });
 
 // POST /api/rooms — 创建房间
@@ -54,7 +54,7 @@ router.post('/', async (req, res) => {
   // 创建者自动加入房间
   await stmts.insertRoomMember(room.id, req.user.id, 'resting');
 
-  res.status(201).json({ room });
+  res.status(201).json({ room: toPublicRoom(room) });
 });
 
 // GET /api/rooms/:id — 获取房间详情
@@ -74,7 +74,7 @@ router.get('/:id', async (req, res) => {
   const messages = (await stmts.findRecentMessages(room.id)).reverse();
   const leaderboard = await stmts.getRoomFocusLeaderboard(room.id);
 
-  res.json({ room, members, messages, leaderboard });
+  res.json({ room: toPublicRoom(room), members, messages, leaderboard });
 });
 
 // POST /api/rooms/:id/join — 加入房间
@@ -99,20 +99,19 @@ router.post('/:id/join', async (req, res) => {
     }
   }
 
-  // 检查是否已满员（上限 8 人）
-  const { count } = await stmts.countRoomMembers(room.id);
-  if (count >= 8) {
+  // 先检查是否已在房间（老成员在 8 人满房时重进也应返回 alreadyJoined，而不是「已满」）
+  const existing = await stmts.findRoomMember(room.id, req.user.id);
+  if (existing) {
+    return res.json({ room: toPublicRoom(room), alreadyJoined: true });
+  }
+
+  // 上限 8 人：用单条 SQL「计数 + 插入」保证并发下也不会超员
+  const inserted = await stmts.insertRoomMemberIfSpace(room.id, req.user.id, 'resting');
+  if (!inserted.changes) {
     return res.status(400).json({ error: '房间已满（上限 8 人）' });
   }
 
-  // 检查是否已在房间
-  const existing = await stmts.findRoomMember(room.id, req.user.id);
-  if (existing) {
-    return res.json({ room, alreadyJoined: true });
-  }
-
-  await stmts.insertRoomMember(room.id, req.user.id, 'resting');
-  res.json({ room, joined: true });
+  res.json({ room: toPublicRoom(room), joined: true });
 });
 
 // POST /api/rooms/:id/leave — 离开房间

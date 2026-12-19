@@ -22,34 +22,35 @@ function formatShortTime(totalSeconds) {
   return `${minutes}m`;
 }
 
+// ==================== 北京时间（UTC+8）自然日工具 ====================
+// 与 db.js 中 date(start_time, '+8 hours') 保持同一口径，服务端无论部署在哪个时区都一致
+function cstDateStr(date = new Date()) {
+  return new Date(date.getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
 // ==================== 计算连续学习天数 ====================
 async function calculateStreak(userId) {
   const days = await stmts.getUserFocusDays(userId);
   if (!days || days.length === 0) return 0;
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const todayStr = cstDateStr();
+  const dateSet = new Set(days.map((d) => d.date));
 
-  const latestDate = new Date(days[0].date + 'T00:00:00');
-  const diffFromToday = Math.floor((today - latestDate) / (1000 * 60 * 60 * 24));
-
-  if (diffFromToday > 1) return 0;
-
-  let streak = 0;
-  const checkDate = new Date(latestDate);
-  const sortedDates = days.map(d => d.date).sort();
-  const dateSet = new Set(sortedDates);
-
-  while (true) {
-    const dateStr = checkDate.toISOString().slice(0, 10);
-    if (dateSet.has(dateStr)) {
-      streak++;
-      checkDate.setDate(checkDate.getDate() - 1);
-    } else {
-      break;
-    }
+  // 今天还没学：允许从昨天起算；昨天也没学则连续中断
+  if (!dateSet.has(todayStr)) {
+    const [y, m, d] = todayStr.split('-').map(Number);
+    const yesterdayStr = new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10);
+    if (!dateSet.has(yesterdayStr)) return 0;
   }
 
+  // days 已按 date DESC 排序，取不晚于今天的最近一天，按 UTC 零点逐日往前数（避免本地时区/夏令时干扰）
+  const latest = days[0].date <= todayStr ? days[0].date : todayStr;
+  let streak = 0;
+  let cursor = Date.parse(`${latest}T00:00:00Z`);
+  while (dateSet.has(new Date(cursor).toISOString().slice(0, 10))) {
+    streak++;
+    cursor -= 24 * 60 * 60 * 1000;
+  }
   return streak;
 }
 
@@ -78,7 +79,7 @@ router.get('/dashboard', async (req, res) => {
   const total = await stmts.getUserFocusStats(userId);
   const totalSeconds = total ? total.total_seconds : 0;
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = cstDateStr();
   const todayStats = await stmts.getUserDailyFocus(userId, today);
   const todaySeconds = todayStats ? todayStats.total_seconds : 0;
 
@@ -91,13 +92,14 @@ router.get('/dashboard', async (req, res) => {
   }
 
   const weekDays = [];
-  const now = new Date();
-  const dayOfWeek = now.getDay();
+  // 按北京时间的「今天」推算本周一到周日，日期加减用 UTC 零点计算，不受服务器本地时区影响
+  const [ty, tm, td] = today.split('-').map(Number);
+  const todayUtc = new Date(Date.UTC(ty, tm - 1, td));
+  const dayOfWeek = todayUtc.getUTCDay();
   const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
 
   for (let i = 0; i < 7; i++) {
-    const d = new Date(now);
-    d.setDate(d.getDate() + mondayOffset + i);
+    const d = new Date(Date.UTC(ty, tm - 1, td + mondayOffset + i));
     const dateStr = d.toISOString().slice(0, 10);
     const seconds = weekMap[dateStr] || 0;
     weekDays.push({

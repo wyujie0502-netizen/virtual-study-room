@@ -53,10 +53,12 @@ async function main() {
   }
 
   // Socket.io
+  // 断线检测：Socket.IO 协议层心跳（Engine.IO ping/pong，由服务端发起，不受浏览器后台标签页定时器节流影响）
+  // pingInterval=5s + pingTimeout=5s → 断网/关页后 5~10 秒内判定离线并触发 disconnect
   const io = new Server(server, {
     cors: { origin: hasFrontend ? true : ['http://localhost:5173'], methods: ['GET', 'POST'], credentials: true },
     pingInterval: 5000,
-    pingTimeout: 10000,
+    pingTimeout: 5000,
   });
 
   setupSocketHandlers(io);

@@ -1,16 +1,44 @@
-const { stmts } = require('../db');
+const { stmts, toPublicRoom } = require('../db');
 const { socketAuthMiddleware } = require('../middleware/auth');
 const bcrypt = require('bcryptjs');
 
 // ==================== 房间状态存储（内存） ====================
 const roomTimers = new Map();
+// 同一账号可能同时开多个标签页/设备：userId -> Set<socketId>
 const userSockets = new Map();
 const userRooms = new Map();
-const heartbeatTimeouts = new Map();
 const activeFocusSessions = new Map();
 
-// 超时阈值：5 秒无心跳视为离线
-const OFFLINE_TIMEOUT = 5000;
+// 断线检测统一交给 Socket.IO 协议层 ping/pong（见 index.js 的 pingInterval/pingTimeout），
+// 不再使用应用层 2s 心跳 + 5s 超时：后台标签页的 setInterval 会被浏览器节流，容易误判离线。
+const MAX_ROOM_MEMBERS = 8;
+
+function addUserSocket(userId, socketId) {
+  if (!userSockets.has(userId)) userSockets.set(userId, new Set());
+  userSockets.get(userId).add(socketId);
+}
+
+// 返回 true 表示该用户已没有任何存活连接（真正离线）
+function removeUserSocket(userId, socketId) {
+  const set = userSockets.get(userId);
+  if (!set) return true;
+  set.delete(socketId);
+  if (set.size === 0) {
+    userSockets.delete(userId);
+    return true;
+  }
+  return false;
+}
+
+function isUserOnline(userId) {
+  const set = userSockets.get(userId);
+  return !!set && set.size > 0;
+}
+
+// 「该用户此刻在线且在这个房间里」
+function isInRoomOnline(userId, roomId) {
+  return isUserOnline(userId) && userRooms.get(userId) === roomId;
+}
 
 // 计时模式
 const TIMER_MODE = {
@@ -141,7 +169,7 @@ async function endAllFocusSessions(roomId) {
 async function setAllMembersStatus(roomId, status) {
   const members = await stmts.findRoomMembers(roomId);
   for (const m of members) {
-    if (userSockets.has(m.user_id)) {
+    if (isInRoomOnline(m.user_id, roomId)) {
       await stmts.updateMemberStatus(status, roomId, m.user_id);
     }
   }
@@ -153,7 +181,7 @@ async function getMembersForRoom(roomId) {
     userId: m.user_id,
     nickname: m.nickname,
     status: m.status,
-    isOnline: userSockets.has(m.user_id),
+    isOnline: isInRoomOnline(m.user_id, roomId),
   }));
 }
 
@@ -188,20 +216,10 @@ function formatTime(totalSeconds) {
   return hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
 }
 
+// 扫描发现某用户的连接已全部失效时调用（离线清扫的兜底）
 async function handleUserOffline(io, userId) {
   const roomId = userRooms.get(userId);
-  const socketId = userSockets.get(userId);
-
-  if (socketId) {
-    const socket = io.sockets.sockets.get(socketId);
-    if (socket && socket.connected) return;
-  }
-
   userSockets.delete(userId);
-  if (heartbeatTimeouts.has(userId)) {
-    clearTimeout(heartbeatTimeouts.get(userId));
-    heartbeatTimeouts.delete(userId);
-  }
 
   if (roomId) {
     pauseFocusSession(userId);
@@ -229,7 +247,7 @@ async function handleLeaveRoom(io, socket, userId, roomId) {
       });
       const updatedRoom = await stmts.findRoomById(roomId);
       if (updatedRoom) {
-        emitToRoom(io, roomId, 'room:updated', { room: updatedRoom });
+        emitToRoom(io, roomId, 'room:updated', { room: toPublicRoom(updatedRoom) });
       }
     }
   }
@@ -393,38 +411,11 @@ function setupSocketHandlers(io) {
     const userId = socket.user.id;
     console.log(`[连接] 用户 ${socket.user.nickname} (ID:${userId}) 已连接`);
 
-    userSockets.set(userId, socket.id);
-
-    // ==================== 心跳检测 ====================
-    function resetHeartbeat() {
-      if (heartbeatTimeouts.has(userId)) {
-        clearTimeout(heartbeatTimeouts.get(userId));
-      }
-      heartbeatTimeouts.set(
-        userId,
-        setTimeout(() => {
-          handleUserOffline(io, userId);
-        }, OFFLINE_TIMEOUT)
-      );
-    }
-
-    socket.on('heartbeat', async () => {
-      resetHeartbeat();
-      const roomId = userRooms.get(userId);
-      if (roomId) {
-        const member = await stmts.findRoomMember(roomId, userId);
-        const actualStatus = member ? member.status : 'resting';
-        broadcastToRoom(io, roomId, 'member:status', {
-          userId,
-          status: actualStatus === 'offline' ? 'resting' : actualStatus,
-          isOnline: true,
-        });
-      }
-    });
+    addUserSocket(userId, socket.id);
 
     // ==================== 加入房间 ====================
     socket.on('room:join', async (data) => {
-      const { roomId, password } = data;
+      const { roomId, password } = data || {};
       if (roomId == null) return;
 
       const room = await stmts.findRoomById(roomId);
@@ -452,12 +443,11 @@ function setupSocketHandlers(io) {
           }
         }
 
-        const { count } = await stmts.countRoomMembers(roomId);
-        if (count >= 8) {
+        // 上限 8 人：单条 SQL 内完成计数 + 插入，并发下也不会超员
+        const inserted = await stmts.insertRoomMemberIfSpace(roomId, userId, 'resting', MAX_ROOM_MEMBERS);
+        if (!inserted.changes) {
           return socket.emit('error', { message: '房间已满（上限 8 人）' });
         }
-
-        await stmts.insertRoomMember(roomId, userId, 'resting');
       }
 
       const prevRoomId = userRooms.get(userId);
@@ -468,14 +458,33 @@ function setupSocketHandlers(io) {
 
       socket.join(`room:${roomId}`);
       userRooms.set(userId, roomId);
-      await stmts.updateMemberStatus('resting', roomId, userId);
+      addUserSocket(userId, socket.id);
 
       const timer = getRoomTimerState(roomId);
+
+      // 刷新页面/重进同一个房间：计时器处于专注期且自己原本也在专注（或仍有未结算的专注会话）时，
+      // 保持「专注中」并复用原会话，不要把状态打回 resting、也不要丢掉已累计的专注时长。
+      const wasFocusing = timer.phase === 'focusing' && (
+        (existing && existing.status === 'focusing') ||
+        (activeFocusSessions.has(userId) && activeFocusSessions.get(userId).roomId === roomId)
+      );
+      const restoreStatus = wasFocusing ? 'focusing' : 'resting';
+      await stmts.updateMemberStatus(restoreStatus, roomId, userId);
+      if (wasFocusing && !activeFocusSessions.has(userId)) {
+        activeFocusSessions.set(userId, {
+          userId,
+          roomId,
+          startedAt: new Date().toISOString(),
+          lastTickAt: new Date().toISOString(),
+          accumulated: 0,
+        });
+      }
+
       const members = await getMembersForRoom(roomId);
       const messages = (await stmts.findRecentMessages(roomId)).reverse();
 
       socket.emit('room:state', {
-        room,
+        room: toPublicRoom(room),
         members,
         messages,
         timer: buildTimerSnapshot(timer),
@@ -485,11 +494,9 @@ function setupSocketHandlers(io) {
       broadcastToRoom(io, roomId, 'member:joined', {
         userId,
         nickname: socket.user.nickname,
-        status: 'resting',
+        status: restoreStatus,
       });
       broadcastToRoom(io, roomId, 'members:update', await getMembersForRoom(roomId));
-
-      resetHeartbeat();
     });
 
     // ==================== 离开房间 ====================
@@ -536,7 +543,7 @@ function setupSocketHandlers(io) {
 
       const members = await stmts.findRoomMembers(roomId);
       for (const m of members) {
-        if (userSockets.has(m.user_id)) {
+        if (isInRoomOnline(m.user_id, roomId)) {
           await stmts.updateMemberStatus('focusing', roomId, m.user_id);
           startFocusSession(m.user_id, roomId);
         }
@@ -672,7 +679,18 @@ function setupSocketHandlers(io) {
 
     // ==================== 断开连接 ====================
     socket.on('disconnect', async () => {
-      console.log(`[断开] 用户 ${socket.user.nickname} (ID:${userId}) 已断开`);
+      console.log(`[断开] 用户 ${socket.user.nickname} (ID:${userId}) 连接 ${socket.id} 已断开`);
+
+      // 同一账号可能还有其它标签页/设备在线：只有最后一个连接断开才算离线
+      const wentOffline = removeUserSocket(userId, socket.id);
+      if (!wentOffline) {
+        // 同账号还有别的连接在线：只刷新一下在线成员列表（isOnline 仍为 true），不改状态
+        const otherRoomId = userRooms.get(userId);
+        if (otherRoomId) {
+          broadcastToRoom(io, otherRoomId, 'members:update', await getMembersForRoom(otherRoomId));
+        }
+        return;
+      }
 
       const roomId = userRooms.get(userId);
       pauseFocusSession(userId);
@@ -685,12 +703,6 @@ function setupSocketHandlers(io) {
           isOnline: false,
         });
         broadcastToRoom(io, roomId, 'members:update', await getMembersForRoom(roomId));
-      }
-
-      userSockets.delete(userId);
-      if (heartbeatTimeouts.has(userId)) {
-        clearTimeout(heartbeatTimeouts.get(userId));
-        heartbeatTimeouts.delete(userId);
       }
     });
 
@@ -705,18 +717,24 @@ function setupSocketHandlers(io) {
       const member = await stmts.findRoomMember(roomId, userId);
       if (!member) return;
 
-      userSockets.set(userId, socket.id);
+      addUserSocket(userId, socket.id);
       socket.join(`room:${roomId}`);
       userRooms.set(userId, roomId);
 
-      const restoreStatus = member.status === 'offline' ? 'resting' : member.status;
+      const timer = getRoomTimerState(roomId);
+
+      // 断线时若是专注期且还有未结算的专注会话，重连后恢复为「专注中」；否则保留原状态（offline → resting）
+      let restoreStatus = member.status === 'offline' ? 'resting' : member.status;
+      const wasFocusing = timer.phase === 'focusing' &&
+        activeFocusSessions.has(userId) &&
+        activeFocusSessions.get(userId).roomId === roomId;
+      if (wasFocusing) restoreStatus = 'focusing';
       await stmts.updateMemberStatus(restoreStatus, roomId, userId);
 
-      const timer = getRoomTimerState(roomId);
       const members = await getMembersForRoom(roomId);
 
       socket.emit('room:state', {
-        room,
+        room: toPublicRoom(room),
         members,
         messages: (await stmts.findRecentMessages(roomId)).reverse(),
         timer: buildTimerSnapshot(timer),
@@ -741,18 +759,19 @@ function setupSocketHandlers(io) {
           });
         }
       }
-
-      resetHeartbeat();
     });
 
-    resetHeartbeat();
+    // 连接建立时不再自动注册任何超时器
   });
 
-  // 定期清理离线用户
+  // 兜底：每 10 秒清理一次「Map 里有记录但 socket 已全部断开」的用户（正常断线由 disconnect 事件处理）
   setInterval(() => {
-    for (const [uid, socketId] of userSockets) {
-      const socket = io.sockets.sockets.get(socketId);
-      if (!socket || !socket.connected) {
+    for (const [uid, socketIds] of [...userSockets.entries()]) {
+      const hasLiveSocket = [...socketIds].some((sid) => {
+        const s = io.sockets.sockets.get(sid);
+        return s && s.connected;
+      });
+      if (!hasLiveSocket) {
         handleUserOffline(io, uid);
       }
     }
