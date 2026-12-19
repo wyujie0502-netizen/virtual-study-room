@@ -10,5 +10,8 @@
     "start": "npm run dev"
   },
   "keywords": ["study", "pomodoro", "virtual-room"],
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
 }

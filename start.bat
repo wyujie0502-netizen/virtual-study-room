@@ -19,17 +19,6 @@ if %errorlevel% equ 0 (
     timeout /t 2 /nobreak >nul
 )
 
-:: 检查是否需要构建前端
-if not exist "client\dist\index.html" (
-    echo  🔨 首次启动，正在构建前端（仅此一次）...
-    cd client
-    call npm run build
-    cd ..
-    echo  ✅ 前端构建完成
-) else (
-    echo  ✅ 前端已就绪
-)
-
 :: 安装依赖（首次）
 if not exist "server\node_modules" (
     echo  📦 安装服务端依赖...
@@ -44,6 +33,19 @@ if not exist "client\node_modules" (
     call npm install
     cd ..
 )
+
+:: 每次启动都重新构建前端，避免改了 client\src 之后还在跑旧的 dist
+echo  🔨 正在构建前端...
+cd client
+call npm run build
+if errorlevel 1 (
+    cd ..
+    echo  ❌ 前端构建失败，请检查上面的错误信息
+    pause
+    exit /b 1
+)
+cd ..
+echo  ✅ 前端构建完成
 
 :: 启动服务
 echo  🚀 启动服务...

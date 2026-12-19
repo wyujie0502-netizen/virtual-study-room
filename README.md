@@ -36,10 +36,11 @@ cd client
 npm run dev
 ```
 
-**方式二：一键启动（需先安装 concurrently）**
+**方式二：一键启动（根目录已声明 concurrently）**
 
 ```bash
-npm install concurrently
+cd virtual-study-room
+npm install
 npm run dev
 ```
 
@@ -58,14 +59,15 @@ virtual-study-room/
 ├── server/                      # 后端服务
 │   ├── package.json
 │   ├── index.js                 # 入口：Express + Socket.io
-│   ├── db.js                    # SQLite 数据库 + 预编译语句
-│   ├── studyroom.db             # 数据库文件（自动生成）
+│   ├── db.js                    # 数据库（@libsql/client）+ 查询封装 + 房间脱敏
+│   ├── studyroom.db             # 本地 SQLite 数据库文件（自动生成）
 │   ├── middleware/
 │   │   └── auth.js              # JWT 认证中间件（HTTP + Socket）
 │   ├── routes/
 │   │   ├── auth.js              # 注册 / 登录 / 获取用户
 │   │   ├── rooms.js             # 房间 CRUD / 加入 / 离开
-│   │   └── stats.js             # 个人统计 / 排行榜
+│   │   ├── stats.js             # 个人统计 / 排行榜（北京时间自然日口径）
+│   │   └── admin.js             # 管理员接口（房间/用户管理）
 │   └── socket/
 │       └── handlers.js          # WebSocket 事件处理
 └── client/                      # 前端应用
@@ -141,7 +143,7 @@ virtual-study-room/
 | 构建工具 | Vite 6 |
 | 后端框架 | Express 4 |
 | 实时通信 | Socket.io 4 |
-| 数据库 | SQLite (better-sqlite3) |
+| 数据库 | SQLite（@libsql/client，本地 file: / Turso 云） |
 | 认证 | JWT + bcryptjs |
 | 白噪音 | Web Audio API（无需外部音频文件） |
 
@@ -149,32 +151,32 @@ virtual-study-room/
 
 ## 📝 设计说明
 
-### 断网重连机制
+### 断线与重连机制
 
-- 客户端每 2 秒发送心跳（`heartbeat` 事件）
-- 服务端超过 5 秒未收到心跳，标记用户为离线
-- 客户端断开后 Socket.io 自动重连，重连后发送 `room:reconnect` 恢复完整状态
+- 断线检测使用 Socket.IO 协议层心跳（Engine.IO ping/pong）：服务端 `pingInterval = 5s`、`pingTimeout = 5s`，断网/关闭页面后约 5~10 秒内触发 `disconnect` 并标记离线；由服务端发起，不受浏览器后台标签页定时器节流影响
+- 同一账号允许多个标签页/设备同时在线（`userSockets` 存 `socketId` 集合），只有最后一个连接断开才标记离线
+- 客户端 Socket.io 自动重连；重连后发送 `room:reconnect` 恢复完整状态（刷新页面走 `room:join`，专注期同样保留「专注中」状态与专注会话）
 - 重连不补计离线期间的专注时长（符合需求 REQ-SYNC-003）
 
 ### 番茄钟
 
-- 全局统一：一个房间只有一个番茄钟
-- 任意用户可启动，仅启动者可取消
-- 专注期 (25min)：强制禁言，所有在线成员自动切换为「专注中」
-- 休息期 (5min)：禁言解除，成员切换为「休息中」
+- 全局统一：一个房间只有一个计时器
+- 任意用户可启动：番茄钟（专注 5–60 分钟 / 休息 1–30 分钟，默认 25+5）、倒计时（1–120 分钟）、正计时；番茄钟/倒计时仅启动者可取消，正计时任意成员可结束
+- 专注期：强制禁言（前后端双校验），所有在线成员自动切换为「专注中」
+- 休息期：禁言解除，成员切换为「休息中」
 - 番茄钟为空闲 (idle) 时，用户可手动切换状态
 
 ### 白噪音
 
-- 使用 Web Audio API 生成模拟白噪音，无需外部音频文件
-- 雨声 = 白噪音，森林 = 粉红噪音，咖啡厅 = 低频过滤噪音
+- 使用 Web Audio API 实时合成（白/粉/棕噪声 buffer + 滤波器 + 随机雨滴/鸟鸣/杯碟音 + LFO 调制），无需外部音频文件
 - 纯本地播放，状态不通过服务端同步
-- 退出房间或关闭页面自动停止
+- 退出房间自动停止播放
 
 ### 数据持久化
 
-- SQLite 数据库文件 `server/studyroom.db` 自动创建
-- 专注会话（focus_sessions）记录每次有效的专注时段
+- 默认使用本地 SQLite 文件 `server/studyroom.db`（自动创建）；设置环境变量 `LIBSQL_URL`（+ `LIBSQL_AUTH_TOKEN`）可切换到 Turso 云数据库
+- 专注会话（focus_sessions）记录每次有效专注时段（≥10 秒才落库）
+- 统计与连续天数统一按北京时间（UTC+8）自然日划分
 - 排行榜基于该房间成员的累计专注秒数排序
 
 ---
@@ -199,6 +201,21 @@ virtual-study-room/
   - 使用 PostgreSQL 等生产级数据库
   - 添加 HTTPS 支持
   - 添加输入限流和防刷机制
-- 私密房间仅创建者可见，不支持邀请机制
-- 番茄钟固定 25+5，不可自定义
+- 无密码私密房间仅创建者可见；有密码的私密房间所有登录用户可见、凭密码加入（不支持定向邀请机制）
+- 房间人数上限 8 人；计时参数在服务端有钳制范围
 - 仅支持文字消息，不支持图片/文件
+
+---
+
+## 🛠 更新记录
+
+### v2（2026-12-19）缺陷修复
+
+- 修复 `RoomPage` 的 socket effect 依赖 `room` 对象导致反复发送 `room:join` 的问题；清理监听改为按具名函数逐个 `off`
+- 修复 React StrictMode 开发态进房误发 `room:leave` 的问题（离开改为「真实卸载时延迟一个宏任务发送」）
+- 修复连续学习天数 `streak` 恒为 0 的时区 bug：统计统一按北京时间（UTC+8）自然日
+- 修复接口/广播泄露 `password_hash`：查询改为列白名单 + `toPublicRoom` 统一脱敏，只返回 `has_password`
+- 移除应用层 2s 心跳与 5s 超时（后台标签页被节流易误判），改用 Socket.IO 协议层 ping/pong（pingInterval/pingTimeout 均 5s）；同账号多标签页用 `Set` 管理连接，最后一个连接断开才离线
+- 刷新/重进房间时若计时器处于专注期，保留「专注中」状态并复用原专注会话（不再被重置为休息中）
+- 加入房间先判断「已是成员」再判断满员；容量检查与插入合并为单条 SQL，避免并发超员
+- 删除房间的 4 条 DELETE 合并为 libsql `batch` 事务；删除死代码 `StatsPage.jsx`；新增 `concurrently` 依赖；`start.bat` 每次启动重新构建前端
