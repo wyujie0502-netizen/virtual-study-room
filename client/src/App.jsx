@@ -55,7 +55,6 @@ export default function App() {
       <Route path="/home" element={<PrivateRoute><HomePage /></PrivateRoute>} />
       <Route path="/lobby" element={<PrivateRoute><SocketProvider><LobbyPage /></SocketProvider></PrivateRoute>} />
       <Route path="/room/:roomId" element={<PrivateRoute><SocketProvider><RoomPage /></SocketProvider></PrivateRoute>} />
-      <Route path="/stats" element={<Navigate to="/home" replace />} />
       <Route path="/" element={<Navigate to="/home" replace />} />
       <Route path="*" element={<Navigate to="/home" replace />} />
     </Routes>

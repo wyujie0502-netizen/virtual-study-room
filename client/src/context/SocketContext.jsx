@@ -8,7 +8,6 @@ export function SocketProvider({ children }) {
   const { token, user } = useAuth();
   const socketRef = useRef(null);
   const [connected, setConnected] = useState(false);
-  const heartbeatRef = useRef(null);
 
   // 建立连接
   useEffect(() => {
@@ -29,23 +28,16 @@ export function SocketProvider({ children }) {
       reconnectionDelayMax: 5000,
     });
 
+    // 断线检测由 Socket.IO 协议层 ping/pong 完成（服务端 pingInterval/pingTimeout），
+    // 前端不再额外发送应用层 heartbeat
     socket.on('connect', () => {
       console.log('[Socket] 已连接');
       setConnected(true);
-
-      // 启动心跳（每 2 秒发送一次）
-      heartbeatRef.current = setInterval(() => {
-        socket.emit('heartbeat');
-      }, 2000);
     });
 
     socket.on('disconnect', (reason) => {
       console.log('[Socket] 断开:', reason);
       setConnected(false);
-      if (heartbeatRef.current) {
-        clearInterval(heartbeatRef.current);
-        heartbeatRef.current = null;
-      }
     });
 
     socket.on('connect_error', (err) => {
@@ -56,7 +48,6 @@ export function SocketProvider({ children }) {
     socketRef.current = socket;
 
     return () => {
-      if (heartbeatRef.current) clearInterval(heartbeatRef.current);
       socket.disconnect();
       socketRef.current = null;
     };

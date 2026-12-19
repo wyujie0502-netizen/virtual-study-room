@@ -38,8 +38,9 @@ export default function RoomPage() {
 
   const errorTimerRef = useRef(null);
   const socketRef = useRef(null);
-  const listenersBoundRef = useRef(false);
-  const joinSentRef = useRef(false);
+  const joinedRoomIdRef = useRef(null);   // 已通过 room:join 进入的房间 id；用于区分「首次进房」和「断线重连」
+  const leaveTimerRef = useRef(null);     // 延迟发送 room:leave 的定时器（StrictMode 保护）
+  const hasRoom = !!room;
 
   // ==================== HTTP join（仅在无预传数据时执行） ====================
   useEffect(() => {
@@ -64,73 +65,26 @@ export default function RoomPage() {
   }, [roomId, httpJoinNeeded]);
 
   // ==================== Socket 连接 ====================
+  // 依赖里只放「是否已拿到房间 / 是否连上 / 房间号」这类稳定值；
+  // 不能依赖 room 对象本身——room:state 每次都会 setRoom(新对象)，否则会反复触发本 effect 重发 room:join。
   useEffect(() => {
-    if (!room) return;           // 还没拿到房间数据
+    if (!hasRoom) return;        // 还没拿到房间数据
     if (!connected) return;      // socket 还没连上
     const socket = getSocket();
     if (!socket) return;
 
     socketRef.current = socket;
+    const numericRoomId = parseInt(roomId, 10);
 
-    // 发送 room:join（仅首次），传递密码（如果有）
-    if (!joinSentRef.current) {
-      const joinData = { roomId: parseInt(roomId) };
+    // 首次进入该房间：发送 room:join（带密码）；断线后重连回来：发送 room:reconnect 恢复
+    if (joinedRoomIdRef.current !== numericRoomId) {
+      const joinData = { roomId: numericRoomId };
       if (location.state?.password) joinData.password = location.state.password;
       socket.emit('room:join', joinData);
-      joinSentRef.current = true;
+      joinedRoomIdRef.current = numericRoomId;
+    } else {
+      socket.emit('room:reconnect', { roomId: numericRoomId });
     }
-
-    // 防止 StrictMode 重复绑定
-    if (listenersBoundRef.current) return;
-    listenersBoundRef.current = true;
-
-    const bind = () => {
-      socket.on('room:state', (data) => {
-        setRoom(data.room);
-        setMembers(data.members || []);
-        setMessages(data.messages || []);
-        if (data.timer) setTimerState((prev) => ({ ...prev, ...data.timer }));
-        if (data.leaderboard) setLeaderboard(data.leaderboard);
-      });
-      socket.on('member:joined', (data) => {
-        setMembers((prev) => {
-          const exists = prev.find((m) => m.userId === data.userId);
-          return exists
-            ? prev.map((m) => (m.userId === data.userId ? { ...m, ...data, isOnline: true } : m))
-            : [...prev, { ...data, isOnline: true }];
-        });
-      });
-      socket.on('member:left', (data) => setMembers((prev) => prev.filter((m) => m.userId !== data.userId)));
-      socket.on('member:status', (data) => setMembers((prev) => prev.map((m) => (m.userId === data.userId ? { ...m, ...data } : m))));
-      socket.on('members:update', setMembers);
-      socket.on('timer:started', (data) => setTimerState((prev) => ({ ...prev, ...data })));
-      socket.on('timer:tick', (data) => setTimerState((prev) => ({ ...prev, ...data })));
-      socket.on('timer:phaseChange', (data) => {
-        setTimerState((prev) => ({ ...prev, phase: data.phase }));
-        showToast(data.message, data.message.includes('休息') ? 'success' : 'info');
-      });
-      socket.on('timer:cancelled', () => setTimerState(INITIAL_TIMER));
-      socket.on('chat:message', (data) => setMessages((prev) => [...prev, data]));
-      socket.on('leaderboard:update', setLeaderboard);
-      socket.on('error', (data) => showToast(data.message, 'error'));
-      socket.on('disconnect', () => setError('连接断开，正在重连...'));
-      socket.io.on('reconnect', () => {
-        setError('');
-        socket.emit('room:reconnect', { roomId: parseInt(roomId) });
-      });
-      // 房主转让
-      socket.on('room:ownerChanged', (data) => {
-        setRoom((prev) => prev ? {
-          ...prev,
-          creator_id: data.newOwnerId,
-          creator_nickname: data.newOwnerNickname,
-        } : prev);
-        showToast(data.message, 'info');
-      });
-      socket.on('room:updated', (data) => {
-        if (data.room) setRoom(data.room);
-      });
-    };
 
     const showToast = (msg, type) => {
       setError(msg);
@@ -139,30 +93,85 @@ export default function RoomPage() {
       errorTimerRef.current = setTimeout(() => setError(''), dur);
     };
 
-    bind();
+    // 全部用「具名函数」绑定，清理时按函数逐个 off，
+    // 避免 socket.off('disconnect') 把 SocketProvider 自己注册的 disconnect 监听也一起删掉
+    const onRoomState = (data) => {
+      setRoom(data.room);
+      setMembers(data.members || []);
+      setMessages(data.messages || []);
+      if (data.timer) setTimerState((prev) => ({ ...prev, ...data.timer }));
+      if (data.leaderboard) setLeaderboard(data.leaderboard);
+    };
+    const onMemberJoined = (data) => {
+      setMembers((prev) => {
+        const exists = prev.find((m) => m.userId === data.userId);
+        return exists
+          ? prev.map((m) => (m.userId === data.userId ? { ...m, ...data, isOnline: true } : m))
+          : [...prev, { ...data, isOnline: true }];
+      });
+    };
+    const onMemberLeft = (data) => setMembers((prev) => prev.filter((m) => m.userId !== data.userId));
+    const onMemberStatus = (data) => setMembers((prev) => prev.map((m) => (m.userId === data.userId ? { ...m, ...data } : m)));
+    const onTimerStarted = (data) => setTimerState((prev) => ({ ...prev, ...data }));
+    const onTimerTick = (data) => setTimerState((prev) => ({ ...prev, ...data }));
+    const onPhaseChange = (data) => {
+      setTimerState((prev) => ({ ...prev, phase: data.phase }));
+      showToast(data.message, data.message.includes('休息') ? 'success' : 'info');
+    };
+    const onTimerCancelled = () => setTimerState(INITIAL_TIMER);
+    const onChatMessage = (data) => setMessages((prev) => [...prev, data]);
+    const onSocketError = (data) => showToast(data.message, 'error');
+    const onDisconnect = () => setError('连接断开，正在重连...');
+    const onOwnerChanged = (data) => {
+      setRoom((prev) => prev ? {
+        ...prev,
+        creator_id: data.newOwnerId,
+        creator_nickname: data.newOwnerNickname,
+      } : prev);
+      showToast(data.message, 'info');
+    };
+    const onRoomUpdated = (data) => {
+      if (data.room) setRoom(data.room);
+    };
+
+    socket.on('room:state', onRoomState);
+    socket.on('member:joined', onMemberJoined);
+    socket.on('member:left', onMemberLeft);
+    socket.on('member:status', onMemberStatus);
+    socket.on('members:update', setMembers);
+    socket.on('timer:started', onTimerStarted);
+    socket.on('timer:tick', onTimerTick);
+    socket.on('timer:phaseChange', onPhaseChange);
+    socket.on('timer:cancelled', onTimerCancelled);
+    socket.on('chat:message', onChatMessage);
+    socket.on('leaderboard:update', setLeaderboard);
+    socket.on('error', onSocketError);
+    socket.on('disconnect', onDisconnect);
+    socket.on('room:ownerChanged', onOwnerChanged);
+    socket.on('room:updated', onRoomUpdated);
 
     return () => {
-      socket.off('room:state');
-      socket.off('member:joined');
-      socket.off('member:left');
-      socket.off('member:status');
-      socket.off('members:update');
-      socket.off('timer:started');
-      socket.off('timer:tick');
-      socket.off('timer:phaseChange');
-      socket.off('timer:cancelled');
-      socket.off('chat:message');
-      socket.off('leaderboard:update');
-      socket.off('error');
-      socket.off('disconnect');
-      socket.io.off('reconnect');
-      socket.off('room:ownerChanged');
-      socket.off('room:updated');
-      listenersBoundRef.current = false;
-      joinSentRef.current = false;
-      if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
+      socket.off('room:state', onRoomState);
+      socket.off('member:joined', onMemberJoined);
+      socket.off('member:left', onMemberLeft);
+      socket.off('member:status', onMemberStatus);
+      socket.off('members:update', setMembers);
+      socket.off('timer:started', onTimerStarted);
+      socket.off('timer:tick', onTimerTick);
+      socket.off('timer:phaseChange', onPhaseChange);
+      socket.off('timer:cancelled', onTimerCancelled);
+      socket.off('chat:message', onChatMessage);
+      socket.off('leaderboard:update', setLeaderboard);
+      socket.off('error', onSocketError);
+      socket.off('disconnect', onDisconnect);
+      socket.off('room:ownerChanged', onOwnerChanged);
+      socket.off('room:updated', onRoomUpdated);
+      if (errorTimerRef.current) {
+        clearTimeout(errorTimerRef.current);
+        errorTimerRef.current = null;
+      }
     };
-  }, [room, connected, roomId]);
+  }, [hasRoom, connected, roomId, getSocket]);
 
   // ==================== 离开 & 删除 ====================
   const handleLeave = useCallback(() => {
@@ -190,10 +199,21 @@ export default function RoomPage() {
     }
   }, [roomId, navigate]);
 
+  // 真实离开页面（组件卸载）时才发送 room:leave。
+  // 延迟到下一个宏任务再发：React 18 StrictMode 开发态会在 mount 后立刻 cleanup 再 mount，
+  // 重新挂载时下面的 setup 会 clearTimeout，从而不会误发 room:leave（生产构建不受影响）。
   useEffect(() => {
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
     return () => {
-      if (socketRef.current) socketRef.current.emit('room:leave');
-      whiteNoisePlayer.stop();
+      leaveTimerRef.current = setTimeout(() => {
+        leaveTimerRef.current = null;
+        whiteNoisePlayer.stop();
+        const s = socketRef.current;
+        if (s && s.connected) s.emit('room:leave');
+      }, 0);
     };
   }, []);
 
