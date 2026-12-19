@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'virtual-study-room-secret-key-2024';
+const DEFAULT_DEV_SECRET = 'virtual-study-room-secret-key-2024';
+const JWT_SECRET = process.env.JWT_SECRET || DEFAULT_DEV_SECRET;
 const JWT_EXPIRES_IN = '30d';
 
 // 生成 JWT Token（含 is_admin 字段）

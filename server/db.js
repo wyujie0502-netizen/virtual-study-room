@@ -9,6 +9,13 @@ const client = createClient({
 });
 
 const isLocal = dbUrl.startsWith('file:');
+let dbFilePath = null;
+if (isLocal) {
+  let p = dbUrl.slice('file:'.length);
+  if (p.startsWith('///')) p = p.slice(2);
+  else if (p.startsWith('//')) p = p.slice(2);
+  dbFilePath = p;
+}
 console.log(`[数据库] 连接模式: ${isLocal ? '本地 SQLite' : 'Turso 云端'}`);
 console.log(`[数据库] ${dbUrl}`);
 
@@ -43,6 +50,7 @@ async function initDB() {
       password_hash TEXT,
       creator_id INTEGER NOT NULL,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      archived_at DATETIME,
       FOREIGN KEY (creator_id) REFERENCES users(id)
     );
 
@@ -90,6 +98,7 @@ async function initDB() {
   const alterStatements = [
     'ALTER TABLE users ADD COLUMN is_admin INTEGER DEFAULT 0',
     'ALTER TABLE rooms ADD COLUMN password_hash TEXT',
+    'ALTER TABLE rooms ADD COLUMN archived_at DATETIME',
   ];
   for (const sql of alterStatements) {
     try { await client.execute(sql); } catch (e) { /* 字段已存在，忽略 */ }
@@ -146,7 +155,7 @@ const stmts = {
           CASE WHEN r.password_hash IS NOT NULL AND r.password_hash != '' THEN 1 ELSE 0 END AS has_password
         FROM rooms r
         JOIN users u ON r.creator_id = u.id
-        WHERE r.id = ?
+        WHERE r.id = ? AND r.archived_at IS NULL
       `,
       args: [id],
     });
@@ -160,7 +169,8 @@ const stmts = {
         CASE WHEN r.password_hash IS NOT NULL AND r.password_hash != '' THEN 1 ELSE 0 END AS has_password
       FROM rooms r
       JOIN users u ON r.creator_id = u.id
-      WHERE r.is_private = 0 OR (r.is_private = 1 AND r.password_hash IS NOT NULL AND r.password_hash != '')
+      WHERE r.archived_at IS NULL
+        AND (r.is_private = 0 OR (r.is_private = 1 AND r.password_hash IS NOT NULL AND r.password_hash != ''))
       ORDER BY r.created_at DESC
     `);
     return r.rows;
@@ -173,7 +183,8 @@ const stmts = {
           CASE WHEN r.password_hash IS NOT NULL AND r.password_hash != '' THEN 1 ELSE 0 END AS has_password
         FROM rooms r
         JOIN users u ON r.creator_id = u.id
-        WHERE r.creator_id = ? AND r.is_private = 1 AND (r.password_hash IS NULL OR r.password_hash = '')
+        WHERE r.creator_id = ? AND r.is_private = 1 AND r.archived_at IS NULL
+          AND (r.password_hash IS NULL OR r.password_hash = '')
         ORDER BY r.created_at DESC
       `,
       args: [userId],
@@ -187,6 +198,7 @@ const stmts = {
         CASE WHEN r.password_hash IS NOT NULL AND r.password_hash != '' THEN 1 ELSE 0 END AS has_password
       FROM rooms r
       JOIN users u ON r.creator_id = u.id
+      WHERE r.archived_at IS NULL
       ORDER BY r.created_at DESC
     `);
     return r.rows;
@@ -280,13 +292,13 @@ const stmts = {
     });
     return { changes: r.rowsAffected };
   },
-  deleteRoom: async (id) => {
-    // 4 条删除放进同一个事务（libsql batch），要么全成功要么全回滚
+  // 归档房间（软删除）：房间从大厅/详情/加入接口消失，但保留房间行与 focus_sessions，
+  // 这样个人专注历史、月历打卡和排行榜历史不会因为空房清理而丢失。
+  archiveRoom: async (id) => {
     await client.batch([
       { sql: 'DELETE FROM chat_messages WHERE room_id = ?', args: [id] },
-      { sql: 'DELETE FROM focus_sessions WHERE room_id = ?', args: [id] },
       { sql: 'DELETE FROM room_members WHERE room_id = ?', args: [id] },
-      { sql: 'DELETE FROM rooms WHERE id = ?', args: [id] },
+      { sql: 'UPDATE rooms SET archived_at = CURRENT_TIMESTAMP WHERE id = ? AND archived_at IS NULL', args: [id] },
     ], 'write');
   },
 
@@ -433,4 +445,12 @@ const stmts = {
   },
 };
 
-module.exports = { initDB, stmts, client, toPublicRoom };
+async function closeDB() {
+  try {
+    await client.close();
+  } catch (e) {
+    // 关闭失败不阻塞进程退出
+  }
+}
+
+module.exports = { initDB, stmts, client, toPublicRoom, closeDB, isLocalDb: isLocal, dbFilePath };

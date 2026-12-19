@@ -2,16 +2,28 @@ services:
   studyroom:
     build: .
     container_name: virtual-study-room
+    init: true
     ports:
       - "${PORT:-3001}:3001"
     environment:
+      - NODE_ENV=production
       - PORT=3001
       - JWT_SECRET=${JWT_SECRET:-change-me-in-production}
+      - REGISTER_CODE=${REGISTER_CODE:-}
+      - TRUST_PROXY=${TRUST_PROXY:-0}
+      - CORS_ORIGIN=${CORS_ORIGIN:-}
       - LIBSQL_URL=${LIBSQL_URL:-file:/app/data/studyroom.db}
       - LIBSQL_AUTH_TOKEN=${LIBSQL_AUTH_TOKEN:-}
+      - BACKUP_DIR=/app/data/backups
     volumes:
       - studyroom-data:/app/data
     restart: unless-stopped
+    stop_grace_period: 10s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   studyroom-data:

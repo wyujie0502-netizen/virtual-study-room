@@ -36,8 +36,8 @@ export function AuthProvider({ children }) {
     return u;
   }, []);
 
-  const register = useCallback(async (nickname, password) => {
-    const res = await api.post('/auth/register', { nickname, password });
+  const register = useCallback(async (nickname, password, inviteCode) => {
+    const res = await api.post('/auth/register', { nickname, password, inviteCode });
     const { user: u, token: t } = res.data;
     localStorage.setItem('token', t);
     localStorage.setItem('user', JSON.stringify(u));

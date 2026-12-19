@@ -146,7 +146,7 @@ router.post('/:id/leave', async (req, res) => {
   // 如果房间为空，删除房间
   const { count } = await stmts.countRoomMembers(roomId);
   if (count === 0) {
-    await stmts.deleteRoom(roomId);
+    await stmts.archiveRoom(roomId);
   }
 
   notifyRoomsChanged(req);
@@ -165,7 +165,7 @@ router.delete('/:id', async (req, res) => {
     return res.status(403).json({ error: '只有房间创建者或管理员可以删除房间' });
   }
 
-  await stmts.deleteRoom(req.params.id);
+  await stmts.archiveRoom(req.params.id);
   notifyRoomsChanged(req);
   res.json({ success: true });
 });

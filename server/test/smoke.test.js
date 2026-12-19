@@ -25,6 +25,7 @@ const PORT = process.env.TEST_PORT || 3199;
 const BASE = `http://127.0.0.1:${PORT}`;
 const SERVER_DIR = path.join(__dirname, '..');
 const DB_PATH = path.join(os.tmpdir(), `vsr-smoke-${Date.now()}.db`);
+const BACKUP_DIR = path.join(os.tmpdir(), `vsr-backups-${Date.now()}`);
 
 let passed = 0;
 let failed = 0;
@@ -102,7 +103,9 @@ async function main() {
       ...process.env,
       PORT: String(PORT),
       LIBSQL_URL: `file:${DB_PATH}`,
+      BACKUP_DIR,
       JWT_SECRET: 'smoke-test-secret',
+      REGISTER_CODE: 'friend-code-2026',
       NODE_ENV: 'test',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -115,11 +118,32 @@ async function main() {
   try {
     await waitHealth();
 
-    console.log('\n[1] 注册 / 房间基础 / 字段脱敏');
+    console.log('\n[1] 注册配置 / 邀请码 / 安全头 / 房间基础 / 字段脱敏');
+    const authConfig = await api('/api/auth/config');
+    check(authConfig.status === 200 && authConfig.data.registerRequiresCode === true && authConfig.data.minPasswordLength === 6, 'auth/config 返回需要邀请码且密码最少 6 位');
+
+    const noCodeReg = await api('/api/auth/register', { method: 'POST', body: { nickname: 'no_code_user', password: 'pass1234' } });
+    check(noCodeReg.status === 403 && noCodeReg.data.error === '邀请码不正确', '不填邀请码注册被拒绝（403）');
+    const wrongCodeReg = await api('/api/auth/register', { method: 'POST', body: { nickname: 'wrong_code_user', password: 'pass1234', inviteCode: 'wrong-code' } });
+    check(wrongCodeReg.status === 403, '邀请码错误注册被拒绝（403）');
+    const shortPwdReg = await api('/api/auth/register', { method: 'POST', body: { nickname: 'short_pwd_user', password: '12345', inviteCode: 'friend-code-2026' } });
+    check(shortPwdReg.status === 400 && /6/.test(shortPwdReg.data.error || ''), '密码少于 6 位被拒绝（400）');
+
+    const configRes = await fetch(`${BASE}/api/auth/config`);
+    check(configRes.headers.get('x-content-type-options') === 'nosniff', '安全响应头 X-Content-Type-Options=nosniff 已启用');
+    check(Boolean(configRes.headers.get('x-frame-options')) && !configRes.headers.get('x-powered-by'), '已设置 X-Frame-Options 且隐藏 X-Powered-By');
+    const hugeRes = await fetch(`${BASE}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nickname: 'x', password: 'y'.repeat(120 * 1024) }),
+    });
+    check(hugeRes.status === 413, '超过 100kb 的 JSON 请求体被拒绝（413）');
+
     const suffix = Date.now().toString().slice(-6);
-    const reg1 = await api('/api/auth/register', { method: 'POST', body: { nickname: `u1_${suffix}`, password: 'pass1234' } });
-    const reg2 = await api('/api/auth/register', { method: 'POST', body: { nickname: `u2_${suffix}`, password: 'pass1234' } });
-    check(reg1.status === 201 && reg2.status === 201, '两个测试用户注册成功');
+    const inviteCode = 'friend-code-2026';
+    const reg1 = await api('/api/auth/register', { method: 'POST', body: { nickname: `u1_${suffix}`, password: 'pass1234', inviteCode } });
+    const reg2 = await api('/api/auth/register', { method: 'POST', body: { nickname: `u2_${suffix}`, password: 'pass1234', inviteCode } });
+    check(reg1.status === 201 && reg2.status === 201, '两个测试用户携带正确邀请码注册成功');
     const u1 = reg1.data.user; const t1 = reg1.data.token;
     const u2 = reg2.data.user; const t2 = reg2.data.token;
 
@@ -253,10 +277,17 @@ async function main() {
     s1.emit('timer:cancel');
     await cdCancelP;
 
-    console.log('\n[6] 离开真正删除成员（幽灵成员修复）+ 房主转让');
+    console.log('\n[6] 离开真正删除成员（幽灵成员修复）+ 房主转让 + 专注历史保留');
+    // u2 先专注 ≥10 秒，离开时自动结算；之后房间被清空归档，个人统计也必须保留
+    const u2FocusP = waitFor(s2, 'timer:started');
+    s2.emit('timer:start', { mode: 'stopwatch' });
+    await u2FocusP;
+    await sleep(10500);
     const leftP = waitFor(s1, 'member:left', (d) => d.userId === u2.id);
     s2.emit('room:leave');
     await leftP;
+    const personalAfterLeave = await api('/api/stats/personal', { token: t2 });
+    check(personalAfterLeave.data.totalSeconds >= 10, 'u2 离开房间时本次 ≥10 秒专注已结算到个人统计');
     const afterLeave = await api(`/api/rooms/${room1.id}`, { token: t1 });
     check(afterLeave.data.members.length === 1 && afterLeave.data.members[0].user_id === u1.id, 'u2 离开后成员列表只剩 u1（不再残留 offline 幽灵成员）');
     check(afterLeave.data.room.member_count === 1, '房间 member_count 同步降为 1');
@@ -288,7 +319,7 @@ async function main() {
     const calBad = await api('/api/stats/calendar?month=2026-13', { token: t1 });
     check(calBad.status === 200 && /^\d{4}-\d{2}$/.test(calBad.data.month), '非法月份参数回退到当前北京时间月份');
 
-    console.log('\n[9] 最后一人离开：自动删房');
+    console.log('\n[9] 最后一人离开：空房归档但个人专注历史保留');
     const ownerChangedP = waitFor(s2, 'room:ownerChanged', (d) => d.newOwnerId === u2.id);
     s1.emit('room:leave');
     await ownerChangedP;
@@ -299,7 +330,30 @@ async function main() {
     s2.emit('room:leave');
     await sleep(400);
     const goneRes = await api(`/api/rooms/${room1.id}`, { token: t2 });
-    check(goneRes.status === 404, '最后一人离开后空房间被自动删除（404）');
+    check(goneRes.status === 404, '最后一人离开后空房间不再出现在房间接口（404）');
+    const roomsAfter = await api('/api/rooms', { token: t2 });
+    check(!roomsAfter.data.rooms.some((r) => r.id === room1.id), '归档房间不再出现在大厅列表');
+    const personalAfterArchive = await api('/api/stats/personal', { token: t2 });
+    check(personalAfterArchive.data.totalSeconds >= 10, '空房归档后个人累计专注时长仍保留');
+    const sessionsAfterArchive = await api('/api/stats/sessions', { token: t2 });
+    const keptSession = sessionsAfterArchive.data.sessions.find((s) => s.roomName === '冒烟测试自习室');
+    check(Boolean(keptSession) && keptSession.durationSeconds >= 10, '空房归档后最近记录仍能查到该房间的专注记录');
+
+    console.log('\n[10] 数据备份（管理员在线备份 / 列表 / 下载 / 防穿越）');
+    const backupDenied = await api('/api/admin/backup', { method: 'POST', token: t2 });
+    check(backupDenied.status === 403, '普通用户不能触发数据备份（403）');
+    const backupRes = await api('/api/admin/backup', { method: 'POST', token: t1 });
+    const backupFile = backupRes.data.backup?.filename;
+    check(backupRes.status === 201 && /^studyroom-\d{8}-\d{6}(-\d+)?\.db$/.test(backupFile || ''), '管理员创建在线备份成功并返回备份文件名');
+    const backupList = await api('/api/admin/backups', { token: t1 });
+    check(backupList.status === 200 && backupList.data.backups.some((b) => b.filename === backupFile), '备份列表包含刚创建的备份');
+    const downloadRes = await fetch(`${BASE}/api/admin/backups/${backupFile}`, {
+      headers: { Authorization: `Bearer ${t1}` },
+    });
+    const downloadBuf = Buffer.from(await downloadRes.arrayBuffer());
+    check(downloadRes.status === 200 && downloadBuf.slice(0, 15).toString() === 'SQLite format 3', '下载的备份文件是合法 SQLite 数据库');
+    const badBackupName = await api('/api/admin/backups/studyroom.db', { token: t1 });
+    check(badBackupName.status === 404, '非备份命名的文件名被拒绝（404）');
 
     console.log(`\n===== 测试结果：通过 ${passed} 项，失败 ${failed} 项 =====`);
     if (failed > 0) process.exitCode = 1;
@@ -317,13 +371,14 @@ async function main() {
       const f = DB_PATH + suffix;
       for (let i = 0; i < 5; i++) {
         try {
-          if (fs.existsSync(f)) fs.unlinkSync(f);
+      if (fs.existsSync(f)) fs.unlinkSync(f);
           break;
         } catch (e) {
           await sleep(200);
         }
       }
     }
+    try { fs.rmSync(BACKUP_DIR, { recursive: true, force: true }); } catch (e) { /* ignore */ }
     // 提前结束进程，避免残留的 socket.io 客户端/服务器定时器挂住
     process.exit(process.exitCode || 0);
   }

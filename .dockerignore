@@ -1,0 +1,12 @@
+# 本地依赖与构建产物不进 Docker 构建上下文（避免 Windows 的 node_modules 覆盖 Linux 阶段 npm ci 的依赖）
+.git
+.gitignore
+node_modules
+**/node_modules
+client/dist
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/.env
+.env
+*.log

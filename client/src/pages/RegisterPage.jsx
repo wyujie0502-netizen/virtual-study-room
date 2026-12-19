@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import api from '../services/api';
 
 export default function RegisterPage() {
   const { register } = useAuth();
@@ -8,8 +9,16 @@ export default function RegisterPage() {
   const [nickname, setNickname] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [inviteCode, setInviteCode] = useState('');
+  const [inviteRequired, setInviteRequired] = useState(null); // null=加载中/未知，true=必填，false=未开启
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    api.get('/auth/config')
+      .then((res) => setInviteRequired(Boolean(res.data.registerRequiresCode)))
+      .catch(() => { /* 获取失败时保留邀请码输入框可选展示 */ });
+  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -18,12 +27,13 @@ export default function RegisterPage() {
     if (!nickname.trim()) return setError('请输入昵称');
     if (nickname.trim().length < 2) return setError('昵称至少 2 个字符');
     if (nickname.trim().length > 20) return setError('昵称最多 20 个字符');
-    if (password.length < 4) return setError('密码至少 4 位');
+    if (password.length < 6) return setError('密码至少 6 位');
     if (password !== confirmPassword) return setError('两次密码输入不一致');
+    if (inviteRequired && !inviteCode.trim()) return setError('请输入邀请码');
 
     setLoading(true);
     try {
-      await register(nickname.trim(), password);
+      await register(nickname.trim(), password, inviteCode.trim());
       navigate('/lobby');
     } catch (err) {
       setError(err.response?.data?.error || '注册失败，请重试');
@@ -71,7 +81,9 @@ export default function RegisterPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none transition"
-                placeholder="至少 4 位"
+                placeholder="至少 6 位"
+                maxLength={64}
+                autoComplete="new-password"
               />
             </div>
 
@@ -83,8 +95,27 @@ export default function RegisterPage() {
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none transition"
                 placeholder="再次输入密码"
+                maxLength={64}
+                autoComplete="new-password"
               />
             </div>
+
+            {inviteRequired !== false && (
+              <div>
+                <label className="block text-sm font-medium text-gray-600 mb-1.5">
+                  邀请码{inviteRequired ? '' : '（如已开启）'}
+                </label>
+                <input
+                  type="text"
+                  value={inviteCode}
+                  onChange={(e) => setInviteCode(e.target.value)}
+                  className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none transition"
+                  placeholder={inviteRequired ? '请输入管理员提供的邀请码' : '如管理员开启了邀请码注册，请填写'}
+                  maxLength={64}
+                  autoComplete="off"
+                />
+              </div>
+            )}
 
             <button
               type="submit"

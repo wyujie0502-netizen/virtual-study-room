@@ -1,6 +1,7 @@
 const express = require('express');
 const { stmts, toPublicRoom } = require('../db');
 const { authMiddleware, adminMiddleware } = require('../middleware/auth');
+const { createBackup, listBackups, resolveBackupPath } = require('../backup');
 
 const router = express.Router();
 
@@ -20,7 +21,7 @@ router.delete('/rooms/:id', async (req, res) => {
   if (!room) {
     return res.status(404).json({ error: '房间不存在' });
   }
-  await stmts.deleteRoom(req.params.id);
+  await stmts.archiveRoom(req.params.id);
   const io = req.app.get('io');
   if (io) io.emit('rooms:changed', {});
   res.json({ success: true, message: `房间「${room.name}」已被管理员关闭` });
@@ -30,6 +31,35 @@ router.delete('/rooms/:id', async (req, res) => {
 router.get('/users', async (req, res) => {
   const users = await stmts.findAllUsers();
   res.json({ users });
+});
+
+// ==================== 数据备份 ====================
+// POST /api/admin/backup — 立即创建一份 SQLite 在线备份（VACUUM INTO）
+router.post('/backup', async (req, res) => {
+  try {
+    const backup = await createBackup();
+    res.status(201).json({ backup });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message || '备份失败' });
+  }
+});
+
+// GET /api/admin/backups — 列出最近备份
+router.get('/backups', async (req, res) => {
+  res.json({ backups: listBackups(), keep: 7 });
+});
+
+// GET /api/admin/backups/:filename — 下载指定备份文件
+router.get('/backups/:filename', async (req, res) => {
+  const fullPath = resolveBackupPath(req.params.filename);
+  if (!fullPath) {
+    return res.status(404).json({ error: '备份文件不存在' });
+  }
+  res.download(fullPath, req.params.filename, (err) => {
+    if (err && !res.headersSent) {
+      res.status(500).json({ error: '下载备份失败' });
+    }
+  });
 });
 
 module.exports = router;

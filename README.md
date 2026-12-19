@@ -35,22 +35,27 @@ cd server && npm run dev    # 后端 http://localhost:3001
 cd client && npm run dev    # 前端 http://localhost:5173（/api 与 /socket.io 由 Vite 代理到 3001）
 ```
 
-### 方式三：Docker 部署
+### 方式三：Docker 部署（Linux 推荐）
 
 ```bash
 cd virtual-study-room
-cp .env.example .env        # 至少修改 JWT_SECRET
+cp .env.example .env        # 必填 JWT_SECRET；建议同时设置 REGISTER_CODE 邀请码
 docker compose up -d --build
 ```
 
-浏览器打开 **http://localhost:3001**。SQLite 数据保存在 `studyroom-data` 卷中（容器内 `/app/data/studyroom.db`），重建容器不丢数据。
+浏览器打开 **http://localhost:3001**。SQLite 数据保存在 `studyroom-data` 卷中（容器内 `/app/data/studyroom.db`），备份文件在 `/app/data/backups`，重建容器不丢数据。
+
+> 云服务器完整部署步骤（安装 Docker、防火墙、HTTPS/Caddy、备份恢复）见 [`docs/deploy-linux.md`](docs/deploy-linux.md)。
 
 `.env` 支持的环境变量：
 
 | 变量 | 说明 | 默认值 |
 |------|------|--------|
 | `PORT` | 宿主机映射端口 | `3001` |
-| `JWT_SECRET` | JWT 签名密钥（生产必须修改） | `change-me-in-production` |
+| `JWT_SECRET` | **必填**，JWT 签名密钥（生产环境 ≥16 位，不能使用占位值，否则拒绝启动） | 无 |
+| `REGISTER_CODE` | 注册邀请码；设置后注册必须填写正确邀请码（留空则开放注册） | 空 |
+| `TRUST_PROXY` | 放在 Caddy/Nginx 后设为 `1`，限流才能拿到真实客户端 IP；直接 IP:端口访问保持 `0` | `0` |
+| `CORS_ORIGIN` | 可选，允许跨域的源（逗号分隔）；同源部署不需要 | 空 |
 | `LIBSQL_URL` | 数据库地址，默认容器内 SQLite；也可填 Turso `libsql://...` | `file:/app/data/studyroom.db` |
 | `LIBSQL_AUTH_TOKEN` | Turso Token（使用 Turso 时填写） | 空 |
 
@@ -62,16 +67,21 @@ docker compose up -d --build
 virtual-study-room/
 ├── package.json                 # 根配置（concurrently 一键开发）
 ├── README.md
-├── Dockerfile                   # 多阶段构建：前端构建 → 后端依赖 → 运行时镜像
-├── docker-compose.yml           # 单服务 + 数据卷持久化
+├── Dockerfile                   # 多阶段构建：前端构建 → 后端依赖 → 运行时镜像（非 root + HEALTHCHECK）
+├── .dockerignore                # 排除 node_modules / dist / .env / 本地数据库，避免污染 Linux 镜像
+├── docker-compose.yml           # 单服务 + 数据卷持久化 + 日志轮转 + 优雅停机
 ├── .env.example                 # docker compose 环境变量示例
+├── docs/deploy-linux.md         # Linux 云服务器部署 / 备份恢复 / HTTPS 指南
 ├── start.bat / 启动自习室.bat    # Windows 一键启动脚本
 ├── server/                      # 后端服务
 │   ├── package.json
-│   ├── index.js                 # 入口：Express + Socket.io（协议层心跳）
-│   ├── db.js                    # @libsql/client 封装 + 房间脱敏 toPublicRoom + 北京时间口径
+│   ├── index.js                 # 入口：Express + Socket.io + helmet + 限流 + SIGTERM 优雅退出
+│   ├── db.js                    # @libsql/client 封装 + 房间脱敏 toPublicRoom + 北京时间口径 + 归档房间
+│   ├── backup.js                # SQLite 在线备份（VACUUM INTO，保留最近 7 份）
+│   ├── scripts/backup.js        # 命令行备份：node server/scripts/backup.js
 │   ├── .env.example             # 本地运行环境变量示例
 │   ├── middleware/auth.js       # JWT 认证中间件（HTTP + Socket）
+│   ├── middleware/rateLimit.js  # 轻量内存限流（登录 / 注册）
 │   ├── routes/
 │   │   ├── auth.js              # 注册 / 登录 / 获取当前用户
 │   │   ├── rooms.js             # 房间 CRUD / 加入 / 离开（含大厅 rooms:changed 广播）
@@ -124,8 +134,11 @@ virtual-study-room/
 | 排行榜 | 房间当前成员累计专注时长排行，每 10 秒刷新（离开房间即从房间榜消失，个人历史保留） | ✅ |
 | 成员 | 离开房间真正删除 `room_members` 记录（修复幽灵成员占名额）；房主离开自动转让给最早加入的成员 | ✅ v3 |
 | 白噪音 | 雨声 / 森林 / 咖啡厅三种，Web Audio API 本地合成、仅本地播放、可调音量、退出房间自动停止 | ✅ |
-| 部署 | Dockerfile + docker-compose.yml + `.env.example`，数据卷持久化 SQLite | ✅ v3 |
-| 测试 | `server/test/smoke.test.js`（HTTP + Socket.IO 共 41 项断言） | ✅ v3 |
+| 部署 | Dockerfile（多阶段、非 root、HEALTHCHECK）+ docker-compose.yml + `.dockerignore` + `.env.example`，数据卷持久化 SQLite | ✅ |
+| 数据安全 | 空房自动清理改为**归档软删除**（`rooms.archived_at`），保留 `focus_sessions`，个人累计时长 / 月历 / 最近记录不丢失 | ✅ v3.1 |
+| 注册与安全 | 可选注册邀请码 `REGISTER_CODE`；登录 / 注册内存限流；helmet 安全响应头；JSON 请求体上限 100kb；生产环境弱/默认 `JWT_SECRET` 拒绝启动；密码最少 6 位 | ✅ v3.1 |
+| 数据备份 | 管理员在「管理面板」一键备份 / 列表 / 下载；也可 `node server/scripts/backup.js` 定时备份；自动保留最近 7 份 | ✅ v3.1 |
+| 测试 | `server/test/smoke.test.js`（HTTP + Socket.IO 共 57 项断言） | ✅ v3.1 |
 
 ---
 
@@ -174,11 +187,12 @@ virtual-study-room/
 ### 数据持久化与统计口径
 
 - 默认使用本地 SQLite 文件 `server/studyroom.db`（自动创建）；设置 `LIBSQL_URL`（+ `LIBSQL_AUTH_TOKEN`）可切换到 Turso；Docker 中使用 `file:/app/data/studyroom.db`
-- 数据表：`users`、`rooms`、`room_members`、`focus_sessions`、`chat_messages`、`user_settings`（v3 新增，存 `weekly_goal_minutes`）
+- 数据表：`users`、`rooms`、`room_members`、`focus_sessions`、`chat_messages`、`user_settings`（v3 新增，存 `weekly_goal_minutes`）；`rooms.archived_at` 标记已归档房间（空房 / 管理员关闭 / 创建者删除都走归档，不物理删 `rooms` 与 `focus_sessions`，个人专注历史永久保留）
 - 专注会话（`focus_sessions`）记录每次有效专注时段（≥10 秒落库）
 - 统计与连续天数统一按北京时间（UTC+8）自然日划分（SQL 用 `date(start_time, '+8 hours')`，JS 用 +8h 的 ISO 日期切片）
 - 排行榜只统计当前房间成员（`room_members JOIN focus_sessions`），离开房间从房间榜消失但个人历史保留；在线房间每 10 秒广播一次 `leaderboard:update`
 - 接口输出统一经 `toPublicRoom` 脱敏：永远不返回 `password_hash`，只返回 `has_password`（0/1）
+- SQLite 备份使用 `VACUUM INTO` 生成一致性快照（压缩碎片、不阻塞在线读），默认存到数据库同级的 `backups/` 目录，保留最近 7 份；恢复步骤见 `docs/deploy-linux.md`
 
 ### 白噪音
 
@@ -197,8 +211,8 @@ npm test
 `server/test/smoke.test.js` 会：
 
 1. 在临时目录创建独立 SQLite 数据库，以 `PORT=3199` 启动一个新的服务进程（不会碰你的 `server/studyroom.db`）；
-2. 依次验证 41 项断言：注册/建房/密码房校验与字段脱敏、Socket 进房、**个人计时器隔离**（两人同时各计各的、事件不串）、专注期可聊天、**暂停冻结与继续**、断线冻结 + 重连恢复、离开真正删成员（幽灵成员修复）、房主转让与空房删除、大厅 `rooms:changed` 实时推送、周目标与月历接口；
-3. 结束后自动关闭子进程并删除临时数据库文件。
+2. 依次验证 57 项断言：注册配置 / 邀请码 / 密码长度 / 安全头 / 请求体上限、房间基础与字段脱敏、Socket 进房、**个人计时器隔离**（两人同时各计各的、事件不串）、专注期可聊天、**暂停冻结与继续**、断线冻结 + 重连恢复、离开真正删成员（幽灵成员修复）、**空房归档后个人专注历史保留**、房主转让、大厅 `rooms:changed` 实时推送、周目标与月历接口、**管理员在线备份 / 列表 / 下载 / 文件名防穿越**；
+3. 结束后自动关闭子进程并删除临时数据库与临时备份目录。
 
 ---
 
@@ -210,20 +224,30 @@ npm test
 4. **不想被打扰** → 点右上角「🔔 勿扰」开启个人勿扰模式，聊天区收起；想看消息点「查看消息」
 5. **查看统计** → 个人主页查看累计专注、本周柱状图、周目标进度、月历打卡，点「导出周报图片」保存 PNG
 6. **白噪音** → 房间顶部「白噪音」按钮选择雨声 / 森林 / 咖啡厅并调音量
+7. **管理员备份** → 大厅右上角「⚙️ 管理」→「数据备份」→ 立即备份 / 下载到本地（首个注册用户自动成为管理员，请先自己注册再发邀请码给朋友）
 
 ---
 
 ## ⚠️ 注意事项
 
-- 本项目为学习 / 演示用途，生产环境部署需额外配置：修改 `JWT_SECRET`、启用 HTTPS、增加接口限流和防刷机制、按需切换 Turso 或 PostgreSQL 等
+- 部署到公网时建议：设置强 `JWT_SECRET` 与 `REGISTER_CODE`（仅朋友可注册）、定期备份并下载备份文件、需要 PWA / 剪贴板完整体验时再上域名 + HTTPS（步骤见 `docs/deploy-linux.md`）
 - 无密码私密房间仅创建者可见；有密码的私密房间所有登录用户可见、凭密码加入
 - 房间人数上限 8 人；计时参数在服务端有钳制范围（番茄钟专注 5–60 分钟、休息 1–30 分钟、倒计时 60–7200 秒）
 - 仅支持文字消息，不支持图片 / 文件
 - 单进程内存计时：重启服务会清空进行中的个人计时器（已结算的 `focus_sessions` 已落库不受影响）
+- 登录限流与注册限流是单进程内存计数（重启清零）；放在 Caddy/Nginx 后请设置 `TRUST_PROXY=1`，否则所有请求会共用代理 IP 的限流额度
 
 ---
 
 ## 🛠 更新记录
+
+### v3.1（2026-12-19）上线前加固（P0）
+
+- **修复空房清理误删专注记录**：房间空置 / 删除 / 管理员关闭改为归档（`rooms.archived_at`），不再删除 `focus_sessions`；房间接口与大厅过滤已归档房间（404 / 不展示），个人累计时长、月历打卡与最近记录永久保留
+- **Docker 修复与 Linux 容器验证**：新增 `.dockerignore`（排除 Windows 本机 `node_modules`、`client/dist`、`.env`、本地 `.db`）；Dockerfile 只复制运行必需文件，加 `HEALTHCHECK`；`docker compose` 加 `init`、`stop_grace_period`、日志轮转；`server/index.js` 支持 `SIGTERM` 优雅退出并关闭数据库；新增 `docs/deploy-linux.md`。已在 Linux 容器沙箱用 buildah 验证多阶段构建、健康检查、注册与备份（该沙箱无法运行 runc 容器且以 Node 20 基础镜像替代验证，真实服务器请按部署文档执行 `docker compose up -d --build` 自测）
+- **注册与安全加固**：新增 `REGISTER_CODE` 注册邀请码（前端注册页自动显示邀请码输入框）与 `GET /api/auth/config`；登录（30 次/15 分钟/IP）与注册（10 次/小时/IP）内存限流；引入 `helmet` 安全头；`express.json` 限制 100kb；注册密码最少 6 位；生产环境默认/弱 `JWT_SECRET` 直接拒绝启动
+- **数据备份**：新增 `server/backup.js`（SQLite `VACUUM INTO` 在线备份，自动保留最近 7 份）、`POST /api/admin/backup`、`GET /api/admin/backups`、`GET /api/admin/backups/:filename`、命令行 `node server/scripts/backup.js`，管理面板新增「数据备份」区块
+- **测试**：`server/test/smoke.test.js` 扩展到 57 项断言，新增邀请码 / 安全头 / 请求体上限 / 归档后专注历史保留 / 备份下载验证
 
 ### v3（2026-12-19）个人独立计时器 + 勿扰模式 + 统计增强 + Docker
 

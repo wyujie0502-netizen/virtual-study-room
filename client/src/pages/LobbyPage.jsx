@@ -26,6 +26,10 @@ export default function LobbyPage() {
   const [adminRooms, setAdminRooms] = useState([]);
   const [adminUsers, setAdminUsers] = useState([]);
   const [adminLoading, setAdminLoading] = useState(false);
+  const [backups, setBackups] = useState([]);
+  const [backupLoading, setBackupLoading] = useState(false);
+  const [backupError, setBackupError] = useState('');
+  const [downloading, setDownloading] = useState(null);
 
   // 支持从其他页面跳转时自动打开创建弹窗
   useEffect(() => {
@@ -170,17 +174,56 @@ export default function LobbyPage() {
   const handleOpenAdmin = async () => {
     setShowAdmin(true);
     setAdminLoading(true);
+    setBackupError('');
     try {
-      const [roomsRes, usersRes] = await Promise.all([
+      const [roomsRes, usersRes, backupsRes] = await Promise.all([
         api.get('/admin/rooms'),
         api.get('/admin/users'),
+        api.get('/admin/backups'),
       ]);
       setAdminRooms(roomsRes.data.rooms);
       setAdminUsers(usersRes.data.users);
+      setBackups(backupsRes.data.backups || []);
     } catch (err) {
       console.error('获取管理数据失败:', err);
     } finally {
       setAdminLoading(false);
+    }
+  };
+
+  // 管理员立即备份 SQLite 数据库
+  const handleCreateBackup = async () => {
+    setBackupError('');
+    setBackupLoading(true);
+    try {
+      const res = await api.post('/admin/backup');
+      const created = res.data.backup;
+      setBackups((prev) => [created, ...prev.filter((b) => b.filename !== created.filename)].slice(0, 7));
+    } catch (err) {
+      setBackupError(err.response?.data?.error || '备份失败');
+    } finally {
+      setBackupLoading(false);
+    }
+  };
+
+  // 管理员下载备份文件
+  const handleDownloadBackup = async (filename) => {
+    setBackupError('');
+    setDownloading(filename);
+    try {
+      const res = await api.get(`/admin/backups/${encodeURIComponent(filename)}`, { responseType: 'blob' });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setBackupError(err.response?.data?.error || '下载备份失败');
+    } finally {
+      setDownloading(null);
     }
   };
 
@@ -363,6 +406,51 @@ export default function LobbyPage() {
                           <span className="text-gray-400 text-xs">{new Date(u.created_at).toLocaleDateString('zh-CN')}</span>
                         </div>
                       ))}
+                    </div>
+                  </div>
+
+                  {/* 数据备份 */}
+                  <div>
+                    <h4 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-2">
+                      💾 数据备份 <span className="normal-case font-normal">（保留最近 7 份）</span>
+                    </h4>
+                    <div className="bg-gray-50 rounded-lg p-3">
+                      <div className="flex items-center justify-between gap-3 mb-2">
+                        <p className="text-xs text-gray-500">
+                          SQLite 在线备份（VACUUM INTO），包含用户、房间与全部专注记录；建议定期备份并下载到本地。
+                        </p>
+                        <button
+                          onClick={handleCreateBackup}
+                          disabled={backupLoading}
+                          className="px-3 py-1.5 text-xs bg-primary-600 text-white rounded-lg hover:bg-primary-700 disabled:opacity-50 transition flex-shrink-0"
+                        >
+                          {backupLoading ? '备份中...' : '立即备份'}
+                        </button>
+                      </div>
+                      {backupError && (
+                        <div className="mb-2 p-2 bg-red-50 border border-red-200 rounded-lg text-red-600 text-xs">{backupError}</div>
+                      )}
+                      {backups.length === 0 ? (
+                        <p className="text-gray-400 text-xs text-center py-2">暂无备份</p>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {backups.map((b) => (
+                            <div key={b.filename} className="flex items-center justify-between gap-2 text-xs">
+                              <span className="text-gray-600 truncate" title={b.filename}>
+                                {b.filename}
+                                <span className="text-gray-400 ml-2">{(b.size / 1024).toFixed(1)} KB</span>
+                              </span>
+                              <button
+                                onClick={() => handleDownloadBackup(b.filename)}
+                                disabled={downloading === b.filename}
+                                className="px-2 py-1 bg-white border border-gray-200 text-primary-600 rounded hover:bg-primary-50 disabled:opacity-50 transition flex-shrink-0"
+                              >
+                                {downloading === b.filename ? '下载中...' : '下载'}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
 

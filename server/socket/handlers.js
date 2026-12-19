@@ -448,7 +448,7 @@ async function handleLeaveRoom(io, socket, userId, roomId) {
 
   const { count } = await stmts.countRoomMembers(roomId);
   if (count === 0) {
-    await stmts.deleteRoom(roomId);
+    await stmts.archiveRoom(roomId);
   }
 
   io.emit('rooms:changed', { roomId });
