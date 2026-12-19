@@ -1,39 +1,77 @@
 import { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 
-export default function ChatBox({ messages, timerPhase, onSend }) {
+export default function ChatBox({
+  messages,
+  onSend,
+  dnd = false,
+  dndExpanded = false,
+  unreadCount = 0,
+  onExpandDnd,
+  onCollapseDnd,
+}) {
   const { user } = useAuth();
   const [input, setInput] = useState('');
   const msgListRef = useRef(null);
   const inputRef = useRef(null);
 
-  // 自动滚动到底部（仅滚动消息容器内，不影响页面）
+  // 自动滚动到底部（仅滚动消息容器内，不影响页面）；勿扰收起时不渲染列表
   useEffect(() => {
     const el = msgListRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [messages]);
-
-  // 根据计时器阶段决定是否可发言
-  const canChat = timerPhase !== 'focusing';
-  const isFocusing = timerPhase === 'focusing';
+  }, [messages, dndExpanded]);
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!input.trim() || !canChat) return;
+    if (!input.trim()) return;
     onSend(input.trim());
     setInput('');
     inputRef.current?.focus();
   };
 
+  // ====== 勿扰模式（个人本地开关）：收起聊天区，只显示新消息数量 ======
+  if (dnd && !dndExpanded) {
+    return (
+      <div className="bg-white rounded-xl shadow-sm border border-gray-100 flex flex-col h-full">
+        <div className="p-4 border-b border-gray-100 flex items-center justify-between">
+          <h3 className="text-sm font-medium text-gray-500">💬 消息</h3>
+          <span className="text-xs text-amber-600 font-medium">🔕 勿扰中</span>
+        </div>
+        <div className="flex-1 flex flex-col items-center justify-center text-center p-6 min-h-[280px]">
+          <div className="text-5xl mb-3">🔕</div>
+          <p className="text-sm font-medium text-gray-600">勿扰模式已开启</p>
+          <p className="text-xs text-gray-400 mt-1">
+            {unreadCount > 0
+              ? `有新消息 ${unreadCount} 条，点击查看`
+              : '聊天区已收起，新消息不会打扰你'}
+          </p>
+          <button
+            onClick={onExpandDnd}
+            className="mt-4 px-4 py-2 bg-amber-50 text-amber-700 border border-amber-200 rounded-lg text-sm font-medium hover:bg-amber-100 transition"
+          >
+            查看消息{unreadCount > 0 ? `（${unreadCount} 条新消息）` : ''}
+          </button>
+          <p className="text-[11px] text-gray-300 mt-4">提示：勿扰只静音聊天，你自己的计时器到点提醒照常</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="bg-white rounded-xl shadow-sm border border-gray-100 flex flex-col h-full">
       {/* 头部 */}
-      <div className="p-4 border-b border-gray-100">
+      <div className="p-4 border-b border-gray-100 flex items-center justify-between">
         <h3 className="text-sm font-medium text-gray-500">💬 消息</h3>
-        {isFocusing && (
-          <p className="text-xs text-amber-500 mt-1">🔇 专注期间消息已禁用</p>
+        {dnd && dndExpanded && (
+          <button
+            onClick={onCollapseDnd}
+            className="text-xs text-amber-600 hover:text-amber-700 font-medium transition"
+            title="重新收起聊天区"
+          >
+            🔕 勿扰中 · 收起
+          </button>
         )}
       </div>
 
@@ -41,7 +79,7 @@ export default function ChatBox({ messages, timerPhase, onSend }) {
       <div ref={msgListRef} className="flex-1 overflow-y-auto p-4 space-y-3 min-h-[200px] max-h-[400px]">
         {messages.length === 0 && (
           <p className="text-center text-gray-400 text-sm py-8">
-            {canChat ? '还没有消息，发一条打个招呼吧 👋' : '等待休息期可以发送消息'}
+            还没有消息，发一条打个招呼吧 👋
           </p>
         )}
         {messages.map((msg) => {
@@ -78,16 +116,13 @@ export default function ChatBox({ messages, timerPhase, onSend }) {
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder={
-              isFocusing ? '专注期已禁言...' : '输入消息 (仅文字)'
-            }
-            disabled={!canChat}
+            placeholder="输入消息 (仅文字)"
             maxLength={500}
-            className="flex-1 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 outline-none disabled:bg-gray-50 disabled:text-gray-400 disabled:cursor-not-allowed transition"
+            className="flex-1 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 outline-none transition"
           />
           <button
             type="submit"
-            disabled={!canChat || !input.trim()}
+            disabled={!input.trim()}
             className="px-4 py-2 bg-primary-600 text-white rounded-lg text-sm font-medium hover:bg-primary-700 disabled:opacity-40 disabled:cursor-not-allowed transition"
           >
             发送

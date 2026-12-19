@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { useAuth } from '../context/AuthContext';
 
 // 格式化秒数为 MM:SS
 function formatTime(seconds) {
@@ -14,17 +13,15 @@ const MODES = [
   { key: 'countdown', label: '⏲️ 倒计时', desc: '设定目标时长' },
 ];
 
-export default function Timer({ timerState, onStart, onStop, onCancel }) {
-  const { user } = useAuth();
+export default function Timer({ timerState, onStart, onStop, onCancel, onPause, onResume }) {
   const {
     mode = 'pomodoro',
     phase,
+    pausedPhase,
     remaining,
     elapsed,
     totalDuration,
-    startedBy,
     focusDuration,
-    breakDuration,
   } = timerState;
 
   // 当前选择的模式（仅在 idle 时可切换）
@@ -34,17 +31,15 @@ export default function Timer({ timerState, onStart, onStop, onCancel }) {
   const [countdownMin, setCountdownMin] = useState(30);
 
   const isIdle = phase === 'idle';
-  const isFocusing = phase === 'focusing';
-  const isResting = phase === 'resting';
+  const isPaused = phase === 'paused';
+  // 暂停时用「暂停前的阶段」来决定显示的颜色 / 文案
+  const effectivePhase = isPaused ? (pausedPhase || 'focusing') : phase;
+  const isFocusing = effectivePhase === 'focusing';
+  const isResting = effectivePhase === 'resting';
 
   // 根据模式计算显示的进度和时间
   let progress, displayTime, progressColor;
-  if (mode === 'stopwatch') {
-    // 正计时：从 0 往上
-    progress = 0; // 无固定上限，环不做进度
-    displayTime = formatTime(elapsed || 0);
-    progressColor = '#10b981';
-  } else if (isIdle && mode === 'pomodoro') {
+  if (isIdle && mode === 'pomodoro') {
     progress = 100;
     displayTime = formatTime(focusDuration || 25 * 60);
     progressColor = '#9ca3af';
@@ -52,20 +47,29 @@ export default function Timer({ timerState, onStart, onStop, onCancel }) {
     progress = 100;
     displayTime = formatTime(totalDuration || 30 * 60);
     progressColor = '#9ca3af';
+  } else if (mode === 'stopwatch') {
+    // 正计时：从 0 往上
+    progress = 0; // 无固定上限，环不做进度
+    displayTime = formatTime(elapsed || 0);
+    progressColor = isPaused ? '#9ca3af' : '#10b981';
   } else {
     // 倒计时/番茄钟进行中
     progress = totalDuration > 0 ? (remaining / totalDuration) * 100 : 100;
     displayTime = formatTime(remaining || 0);
-    progressColor = isFocusing ? '#f59e0b' : '#10b981';
+    progressColor = isPaused ? '#9ca3af' : isFocusing ? '#f59e0b' : '#10b981';
   }
 
-  const phaseLabel = isFocusing
+  const phaseLabel = isIdle
+    ? '⏸️ 等待开始'
+    : isPaused
+    ? `⏸️ 已暂停${pausedPhase === 'resting' ? '（休息）' : pausedPhase === 'focusing' ? '（专注）' : ''}`
+    : isFocusing
     ? '🔴 专注中'
-    : isResting
-    ? '🟢 休息中'
-    : '⏸️ 等待开始';
+    : '🟢 休息中';
 
-  const phaseBgColor = isFocusing
+  const phaseBgColor = isPaused
+    ? 'from-gray-200 to-gray-300 text-gray-600'
+    : isFocusing
     ? 'from-amber-400 to-orange-500 text-white'
     : isResting
     ? 'from-emerald-400 to-green-500 text-white'
@@ -82,10 +86,15 @@ export default function Timer({ timerState, onStart, onStop, onCancel }) {
   };
 
   const isRunning = !isIdle;
+  // 正计时在「专注中」时按钮是「结束计时」，其余进行中状态的按钮是「取消计时」
+  const showEndStopwatch = mode === 'stopwatch' && (
+    effectivePhase === 'focusing'
+  );
 
   return (
     <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-      <h3 className="text-sm font-medium text-gray-500 mb-3 text-center">⏱️ 全局计时器</h3>
+      <h3 className="text-sm font-medium text-gray-500 mb-1 text-center">⏱️ 我的计时器</h3>
+      <p className="text-[11px] text-gray-400 text-center mb-3">每个人独立计时，互不影响</p>
 
       {/* 模式选择器 - 仅在 idle 时可切换 */}
       {isIdle && (
@@ -124,8 +133,8 @@ export default function Timer({ timerState, onStart, onStop, onCancel }) {
       <div className="relative w-40 h-40 mx-auto mb-4">
         <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100">
           <circle cx="50" cy="50" r="44" fill="none" stroke="#e5e7eb" strokeWidth="8" />
-          {/* 正计时模式：动画填充环 */}
-          {mode === 'stopwatch' && isFocusing ? (
+          {/* 正计时模式：动画填充环（暂停时不动） */}
+          {mode === 'stopwatch' && isFocusing && !isPaused ? (
             <circle
               cx="50" cy="50" r="44" fill="none" stroke={progressColor}
               strokeWidth="8" strokeLinecap="round" opacity="0.3"
@@ -148,6 +157,7 @@ export default function Timer({ timerState, onStart, onStop, onCancel }) {
         {/* 中间文字 */}
         <div className="absolute inset-0 flex flex-col items-center justify-center">
           <span className={`text-3xl font-bold tabular-nums ${
+            isPaused ? 'text-gray-500' :
             isFocusing ? 'text-amber-600' :
             isResting ? 'text-emerald-600' :
             'text-gray-400'
@@ -155,11 +165,12 @@ export default function Timer({ timerState, onStart, onStop, onCancel }) {
             {displayTime}
           </span>
           <span className={`text-xs mt-1 ${
+            isPaused ? 'text-gray-400' :
             isFocusing ? 'text-amber-500' :
             isResting ? 'text-emerald-500' :
             'text-gray-400'
           }`}>
-            {isFocusing ? '专注' : isResting ? '休息' : '就绪'}
+            {isIdle ? '就绪' : isPaused ? '已暂停' : isFocusing ? '专注' : '休息'}
           </span>
         </div>
       </div>
@@ -210,7 +221,7 @@ export default function Timer({ timerState, onStart, onStop, onCancel }) {
         </div>
       )}
 
-      {/* 按钮 */}
+      {/* 按钮：空闲 → 开始 */}
       {isIdle && (
         <button
           onClick={handleStart}
@@ -220,29 +231,58 @@ export default function Timer({ timerState, onStart, onStop, onCancel }) {
         </button>
       )}
 
-      {/* 正计时：任何人都可以停止 */}
-      {isFocusing && mode === 'stopwatch' && (
-        <button
-          onClick={onStop}
-          className="w-full py-2.5 bg-gradient-to-r from-emerald-400 to-green-500 text-white rounded-lg font-medium hover:from-emerald-500 hover:to-green-600 transition"
-        >
-          ⏹ 结束计时
-        </button>
+      {/* 按钮：进行中 → 暂停 + 结束/取消 */}
+      {isRunning && !isPaused && (
+        <div className="flex gap-2">
+          <button
+            onClick={onPause}
+            className="flex-1 py-2.5 bg-gradient-to-r from-sky-400 to-blue-500 text-white rounded-lg font-medium hover:from-sky-500 hover:to-blue-600 transition"
+          >
+            ⏸ 暂停
+          </button>
+          {showEndStopwatch ? (
+            <button
+              onClick={onStop}
+              className="flex-1 py-2.5 bg-gradient-to-r from-emerald-400 to-green-500 text-white rounded-lg font-medium hover:from-emerald-500 hover:to-green-600 transition"
+            >
+              ⏹ 结束计时
+            </button>
+          ) : (
+            <button
+              onClick={onCancel}
+              className="flex-1 py-2.5 border border-red-200 text-red-500 rounded-lg font-medium hover:bg-red-50 transition"
+            >
+              取消计时
+            </button>
+          )}
+        </div>
       )}
 
-      {/* 番茄钟/倒计时：仅启动者可取消 */}
-      {isRunning && mode !== 'stopwatch' && startedBy === user?.id && (
-        <button
-          onClick={onCancel}
-          className="w-full py-2 border border-red-200 text-red-500 rounded-lg font-medium text-sm hover:bg-red-50 transition"
-        >
-          取消计时
-        </button>
-      )}
-      {isRunning && mode !== 'stopwatch' && startedBy !== user?.id && (
-        <p className="text-xs text-center text-gray-400">
-          计时进行中，仅启动者可取消
-        </p>
+      {/* 按钮：已暂停 → 继续 + 结束/取消 */}
+      {isRunning && isPaused && (
+        <div className="flex gap-2">
+          <button
+            onClick={onResume}
+            className="flex-1 py-2.5 bg-gradient-to-r from-amber-400 to-orange-500 text-white rounded-lg font-medium hover:from-amber-500 hover:to-orange-600 transition"
+          >
+            ▶ 继续
+          </button>
+          {showEndStopwatch ? (
+            <button
+              onClick={onStop}
+              className="flex-1 py-2.5 border border-red-200 text-red-500 rounded-lg font-medium hover:bg-red-50 transition"
+            >
+              ⏹ 结束计时
+            </button>
+          ) : (
+            <button
+              onClick={onCancel}
+              className="flex-1 py-2.5 border border-red-200 text-red-500 rounded-lg font-medium hover:bg-red-50 transition"
+            >
+              取消计时
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

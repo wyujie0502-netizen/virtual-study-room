@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useSocket } from '../context/SocketContext';
 import api from '../services/api';
 
 export default function LobbyPage() {
   const { user, logout } = useAuth();
+  const { getSocket, connected } = useSocket();
   const navigate = useNavigate();
   const location = useLocation();
   const [rooms, setRooms] = useState([]);
+  const [copiedId, setCopiedId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
   const [roomName, setRoomName] = useState('');
@@ -46,9 +49,27 @@ export default function LobbyPage() {
 
   useEffect(() => {
     fetchRooms();
-    const timer = setInterval(fetchRooms, 8000);
+    // 低频轮询兜底（正常情况下由 socket 的 rooms:changed 实时推送刷新）
+    const timer = setInterval(fetchRooms, 30000);
     return () => clearInterval(timer);
   }, []);
+
+  // 大厅实时刷新：创建/加入/离开/删除/关闭房间时，服务端推送 rooms:changed（250ms 防抖合并）
+  useEffect(() => {
+    if (!connected) return;
+    const socket = getSocket();
+    if (!socket) return;
+    let debounceTimer = null;
+    const onRoomsChanged = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => { fetchRooms(); }, 250);
+    };
+    socket.on('rooms:changed', onRoomsChanged);
+    return () => {
+      socket.off('rooms:changed', onRoomsChanged);
+      if (debounceTimer) clearTimeout(debounceTimer);
+    };
+  }, [connected, getSocket]);
 
   // 创建房间
   const handleCreate = async (e) => {
@@ -118,6 +139,30 @@ export default function LobbyPage() {
       fetchRooms();
     } catch (err) {
       alert(err.response?.data?.error || '删除失败');
+    }
+  };
+
+  // 复制邀请链接：朋友打开后直接进入该房间（密码房会在房间页弹出密码输入）
+  const handleCopyInvite = async (e, room) => {
+    e.stopPropagation();
+    const url = `${window.location.origin}/room/${room.id}`;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        const textarea = document.createElement('textarea');
+        textarea.value = url;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+      }
+      setCopiedId(room.id);
+      setTimeout(() => setCopiedId((cur) => (cur === room.id ? null : cur)), 2000);
+    } catch (err) {
+      window.prompt('复制邀请链接', url);
     }
   };
 
@@ -397,6 +442,13 @@ export default function LobbyPage() {
                   <div className="bg-primary-500 h-1.5 rounded-full transition-all"
                     style={{ width: `${(room.member_count / 8) * 100}%` }} />
                 </div>
+                <button
+                  onClick={(e) => handleCopyInvite(e, room)}
+                  className="mt-3 inline-flex items-center gap-1 text-xs text-primary-600 hover:text-primary-700 transition"
+                  title="复制该房间的邀请链接，发给朋友即可直接打开"
+                >
+                  {copiedId === room.id ? '✅ 已复制邀请链接' : '🔗 复制邀请链接'}
+                </button>
                 {/* 删除按钮（创建者或管理员可见） */}
                 {(room.creator_id === user?.id || isAdmin) && (
                   <button
