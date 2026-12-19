@@ -8,6 +8,12 @@ const router = express.Router();
 // 所有房间接口都需要登录
 router.use(authMiddleware);
 
+// 通知所有在线客户端「大厅房间列表有变化」
+function notifyRoomsChanged(req) {
+  const io = req.app.get('io');
+  if (io) io.emit('rooms:changed', {});
+}
+
 // GET /api/rooms — 获取房间列表
 //   公开房间 + 有密码的私密房间（所有人可见）+ 自己创建的无密码私密房间
 router.get('/', async (req, res) => {
@@ -54,6 +60,7 @@ router.post('/', async (req, res) => {
   // 创建者自动加入房间
   await stmts.insertRoomMember(room.id, req.user.id, 'resting');
 
+  notifyRoomsChanged(req);
   res.status(201).json({ room: toPublicRoom(room) });
 });
 
@@ -111,6 +118,7 @@ router.post('/:id/join', async (req, res) => {
     return res.status(400).json({ error: '房间已满（上限 8 人）' });
   }
 
+  notifyRoomsChanged(req);
   res.json({ room: toPublicRoom(room), joined: true });
 });
 
@@ -141,6 +149,7 @@ router.post('/:id/leave', async (req, res) => {
     await stmts.deleteRoom(roomId);
   }
 
+  notifyRoomsChanged(req);
   res.json({ success: true });
 });
 
@@ -157,6 +166,7 @@ router.delete('/:id', async (req, res) => {
   }
 
   await stmts.deleteRoom(req.params.id);
+  notifyRoomsChanged(req);
   res.json({ success: true });
 });
 

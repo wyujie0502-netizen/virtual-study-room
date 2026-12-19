@@ -62,6 +62,7 @@ async function main() {
   });
 
   setupSocketHandlers(io);
+  app.set('io', io); // 供 HTTP 路由广播大厅刷新事件（rooms:changed）
 
   // 启动
   server.listen(PORT, '0.0.0.0', () => {

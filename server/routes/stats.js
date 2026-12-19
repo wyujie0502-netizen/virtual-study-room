@@ -28,6 +28,10 @@ function cstDateStr(date = new Date()) {
   return new Date(date.getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
+function cstMonthStr(date = new Date()) {
+  return cstDateStr(date).slice(0, 7);
+}
+
 // ==================== 计算连续学习天数 ====================
 async function calculateStreak(userId) {
   const days = await stmts.getUserFocusDays(userId);
@@ -114,6 +118,10 @@ router.get('/dashboard', async (req, res) => {
   const sessionCountResult = await stmts.getUserSessionCount(userId);
   const sessionCount = sessionCountResult ? sessionCountResult.count : 0;
 
+  const weekTotalSeconds = weekDays.reduce((sum, d) => sum + d.totalSeconds, 0);
+  const goalRow = await stmts.getUserWeeklyGoal(userId);
+  const weeklyGoalMinutes = goalRow ? goalRow.weekly_goal_minutes : 0;
+
   res.json({
     totalSeconds,
     todaySeconds,
@@ -122,7 +130,43 @@ router.get('/dashboard', async (req, res) => {
     weekDays,
     displayTotal: formatDisplayTime(totalSeconds),
     displayToday: formatDisplayTime(todaySeconds),
+    weekTotalSeconds,
+    weeklyGoalMinutes,
   });
+});
+
+// GET /api/stats/calendar?month=YYYY-MM — 月历打卡数据（北京时间口径）
+router.get('/calendar', async (req, res) => {
+  const userId = req.user.id;
+  let month = req.query.month;
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month || '')) {
+    month = cstMonthStr();
+  }
+  const rows = await stmts.getUserMonthlyFocus(userId, month);
+  res.json({
+    month,
+    days: rows.map((r) => ({
+      date: r.date,
+      totalSeconds: r.total_seconds,
+    })),
+  });
+});
+
+// GET /api/stats/goal — 读取个人周目标
+router.get('/goal', async (req, res) => {
+  const goalRow = await stmts.getUserWeeklyGoal(req.user.id);
+  res.json({ weeklyGoalMinutes: goalRow ? goalRow.weekly_goal_minutes : 0 });
+});
+
+// PUT /api/stats/goal — 设置个人周目标（单位：分钟，0 表示不设目标）
+router.put('/goal', async (req, res) => {
+  const value = Number(req.body?.weeklyGoalMinutes);
+  if (!Number.isFinite(value) || value < 0 || value > 10080) {
+    return res.status(400).json({ error: '周目标需为 0 ~ 10080 之间的分钟数' });
+  }
+  const minutes = Math.floor(value);
+  await stmts.setUserWeeklyGoal(req.user.id, minutes);
+  res.json({ weeklyGoalMinutes: minutes });
 });
 
 // GET /api/stats/sessions — 最近学习记录

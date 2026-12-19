@@ -21,6 +21,8 @@ router.delete('/rooms/:id', async (req, res) => {
     return res.status(404).json({ error: '房间不存在' });
   }
   await stmts.deleteRoom(req.params.id);
+  const io = req.app.get('io');
+  if (io) io.emit('rooms:changed', {});
   res.json({ success: true, message: `房间「${room.name}」已被管理员关闭` });
 });
 

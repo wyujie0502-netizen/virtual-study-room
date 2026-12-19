@@ -77,6 +77,13 @@ async function initDB() {
       FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
       FOREIGN KEY (user_id) REFERENCES users(id)
     );
+
+    CREATE TABLE IF NOT EXISTS user_settings (
+      user_id INTEGER PRIMARY KEY,
+      weekly_goal_minutes INTEGER DEFAULT 0,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    );
   `);
 
   // 兼容旧表：尝试添加新字段（忽略已存在的错误）
@@ -365,6 +372,41 @@ const stmts = {
       args: [userId, limit],
     });
     return r.rows;
+  },
+  // 某月（YYYY-MM，北京时间口径）每天的总专注秒数：用于月历打卡
+  getUserMonthlyFocus: async (userId, month) => {
+    const r = await client.execute({
+      sql: `
+        SELECT date(start_time, ${TZ_SHIFT}) AS date, SUM(duration_seconds) AS total_seconds
+        FROM focus_sessions
+        WHERE user_id = ? AND date(start_time, ${TZ_SHIFT}) LIKE ?
+        GROUP BY date(start_time, ${TZ_SHIFT})
+        ORDER BY date ASC
+      `,
+      args: [userId, `${month}-%`],
+    });
+    return r.rows;
+  },
+
+  // ---- User Settings ----
+  getUserWeeklyGoal: async (userId) => {
+    const r = await client.execute({
+      sql: 'SELECT weekly_goal_minutes FROM user_settings WHERE user_id = ?',
+      args: [userId],
+    });
+    return r.rows[0] || null;
+  },
+  setUserWeeklyGoal: async (userId, minutes) => {
+    const r = await client.execute({
+      sql: `
+        INSERT INTO user_settings (user_id, weekly_goal_minutes) VALUES (?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET
+          weekly_goal_minutes = excluded.weekly_goal_minutes,
+          updated_at = CURRENT_TIMESTAMP
+      `,
+      args: [userId, minutes],
+    });
+    return { changes: r.rowsAffected };
   },
 
   // ---- Chat Messages ----
