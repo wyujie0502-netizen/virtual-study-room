@@ -2,21 +2,10 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
-
-// 昵称首字母头像色
-function avatarColor(nickname) {
-  const colors = [
-    'from-blue-400 to-blue-600', 'from-purple-400 to-purple-600',
-    'from-pink-400 to-pink-600', 'from-indigo-400 to-indigo-600',
-    'from-teal-400 to-teal-600', 'from-orange-400 to-orange-600',
-    'from-cyan-400 to-cyan-600', 'from-rose-400 to-rose-600',
-  ];
-  let hash = 0;
-  for (let i = 0; i < (nickname || '').length; i++) {
-    hash = nickname.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  return colors[Math.abs(hash) % colors.length];
-}
+import AppHeader from '../components/AppHeader';
+import Icon from '../components/Icon';
+import { Avatar, Button, Card, EmptyState, Input, SectionTitle, Skeleton } from '../components/ui';
+import { useToast } from '../components/Toast';
 
 // ==================== 北京时间（UTC+8）日期工具 ====================
 function cstTodayStr() {
@@ -41,12 +30,12 @@ function formatMinutesShort(seconds) {
 
 // 月历格子热力色（按当天专注分钟数分档）
 function heatClass(seconds) {
-  if (!seconds || seconds <= 0) return 'bg-gray-100 text-gray-400';
+  if (!seconds || seconds <= 0) return 'bg-ink-50 text-ink-300';
   const min = seconds / 60;
-  if (min < 30) return 'bg-emerald-100 text-emerald-700';
-  if (min < 60) return 'bg-emerald-200 text-emerald-800';
-  if (min < 120) return 'bg-emerald-400 text-white';
-  return 'bg-emerald-600 text-white';
+  if (min < 30) return 'bg-brand-100 text-brand-700';
+  if (min < 60) return 'bg-brand-200 text-brand-800';
+  if (min < 120) return 'bg-brand-400 text-white';
+  return 'bg-brand-600 text-white';
 }
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -59,9 +48,63 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+function greetingText() {
+  const hour = new Date().getHours();
+  if (hour < 6) return '夜深了';
+  if (hour < 11) return '早上好';
+  if (hour < 14) return '中午好';
+  if (hour < 18) return '下午好';
+  return '晚上好';
+}
+
+const STAT_STYLES = {
+  brand: { icon: 'barChart', iconCls: 'bg-brand-50 text-brand-700' },
+  amber: { icon: 'calendar', iconCls: 'bg-amber-50 text-amber-700' },
+  rose: { icon: 'flame', iconCls: 'bg-rose-50 text-rose-600' },
+  sky: { icon: 'checkCircle', iconCls: 'bg-sky-50 text-sky-700' },
+};
+
+function StatTile({ tone = 'brand', label, value }) {
+  const style = STAT_STYLES[tone] || STAT_STYLES.brand;
+  return (
+    <div className="surface flex items-center gap-3.5 p-4 sm:p-5">
+      <span className={`flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl ${style.iconCls}`}>
+        <Icon name={style.icon} className="h-[18px] w-[18px]" />
+      </span>
+      <div className="min-w-0">
+        <p className="text-xs text-ink-400">{label}</p>
+        <p className="mt-0.5 truncate text-lg font-bold tracking-tight text-ink-900 tabular-nums">{value}</p>
+      </div>
+    </div>
+  );
+}
+
+function HomeSkeleton() {
+  return (
+    <div className="mx-auto max-w-6xl px-4 pt-8 sm:px-6">
+      <Skeleton className="h-4 w-20" />
+      <Skeleton className="mt-3 h-9 w-64" />
+      <div className="mt-8 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-[86px] rounded-2xl" />)}
+      </div>
+      <div className="mt-6 grid gap-6 lg:grid-cols-12">
+        <div className="space-y-6 lg:col-span-8">
+          <Skeleton className="h-[330px] rounded-2xl" />
+          <Skeleton className="h-[360px] rounded-2xl" />
+        </div>
+        <div className="space-y-6 lg:col-span-4">
+          <Skeleton className="h-[220px] rounded-2xl" />
+          <Skeleton className="h-[260px] rounded-2xl" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function HomePage() {
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const navigate = useNavigate();
+  const toast = useToast();
   const [dashboard, setDashboard] = useState(null);
   const [sessions, setSessions] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -121,11 +164,6 @@ export default function HomePage() {
     return () => { cancelled = true; };
   }, [calendarMonth]);
 
-  const handleLogout = () => {
-    logout();
-    navigate('/login');
-  };
-
   const handleSaveGoal = async (e) => {
     e.preventDefault();
     const raw = goalInput.trim();
@@ -140,9 +178,12 @@ export default function HomePage() {
       const res = await api.put('/stats/goal', { weeklyGoalMinutes: Math.floor(minutes) });
       setDashboard((prev) => (prev ? { ...prev, weeklyGoalMinutes: res.data.weeklyGoalMinutes } : prev));
       setGoalMsg('已保存');
+      toast.success('周目标已保存');
       setTimeout(() => setGoalMsg(''), 2000);
     } catch (err) {
-      setGoalMsg(err.response?.data?.error || '保存失败');
+      const msg = err.response?.data?.error || '保存失败';
+      setGoalMsg(msg);
+      toast.error(msg);
     } finally {
       setSavingGoal(false);
     }
@@ -162,22 +203,36 @@ export default function HomePage() {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // 背景
+    // 背景（暖白纸感）
     const grad = ctx.createLinearGradient(0, 0, width, height);
-    grad.addColorStop(0, '#eef2ff');
-    grad.addColorStop(1, '#f8fafc');
+    grad.addColorStop(0, '#F6F3EC');
+    grad.addColorStop(1, '#FBF9F4');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
 
+    // 顶部装饰
+    ctx.fillStyle = '#265C4B';
+    roundRect(ctx, 60, 46, 36, 36, 11);
+    ctx.fill();
+    ctx.fillStyle = '#FBF7EE';
+    ctx.beginPath();
+    ctx.arc(78, 66, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#E6A23C';
+    ctx.beginPath();
+    ctx.arc(78, 55, 3, 0, Math.PI * 2);
+    ctx.fill();
+
     // 标题
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#4338ca';
-    ctx.font = `bold 34px ${FONT}`;
-    ctx.fillText('虚拟自习室 · 周报', width / 2, 82);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#1F4A3D';
+    ctx.font = `bold 30px ${FONT}`;
+    ctx.fillText('虚拟自习室 · 专注周报', 112, 73);
     const startDate = weekDays[0]?.date || '';
     const endDate = weekDays[6]?.date || cstTodayStr();
-    ctx.fillStyle = '#64748b';
-    ctx.font = `20px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#7B7568';
+    ctx.font = `18px ${FONT}`;
     ctx.fillText(`${startDate} ~ ${endDate}`, width / 2, 122);
 
     // ====== 卡片 1：用户 + 核心指标 ======
@@ -185,9 +240,9 @@ export default function HomePage() {
     roundRect(ctx, 60, 160, 780, 230, 24);
     ctx.fill();
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#1e293b';
+    ctx.fillStyle = '#1D1C19';
     ctx.font = `bold 28px ${FONT}`;
-    ctx.fillText(`👋 ${user?.nickname || ''}`, 100, 212);
+    ctx.fillText(`${user?.nickname || ''} 的本周专注`, 100, 212);
 
     const weekTotal = dash.weekTotalSeconds || 0;
     const weekMinutes = Math.floor(weekTotal / 60);
@@ -195,17 +250,17 @@ export default function HomePage() {
     const goalPct = goalMin > 0 ? Math.min(100, Math.round((weekMinutes / goalMin) * 100)) : 0;
 
     const metrics = [
-      { label: '本周专注', value: formatMinutesShort(weekTotal), color: '#4f46e5' },
-      { label: '累计专注', value: dash.displayTotal || '0 分钟', color: '#0284c7' },
-      { label: '连续打卡', value: `${dash.streak || 0} 天`, color: '#dc2626' },
-      { label: '本周目标', value: goalMin > 0 ? `完成 ${goalPct}%` : '未设置', color: '#059669' },
+      { label: '本周专注', value: formatMinutesShort(weekTotal), color: '#265C4B' },
+      { label: '累计专注', value: dash.displayTotal || '0 分钟', color: '#438C73' },
+      { label: '连续打卡', value: `${dash.streak || 0} 天`, color: '#B45309' },
+      { label: '本周目标', value: goalMin > 0 ? `完成 ${goalPct}%` : '未设置', color: '#2F725D' },
     ];
     metrics.forEach((m, i) => {
       const col = i % 2;
       const row = Math.floor(i / 2);
       const x = col === 0 ? 100 : 480;
       const y = 272 + row * 74;
-      ctx.fillStyle = '#94a3b8';
+      ctx.fillStyle = '#9E9789';
       ctx.font = `18px ${FONT}`;
       ctx.fillText(m.label, x, y);
       ctx.fillStyle = m.color;
@@ -218,7 +273,7 @@ export default function HomePage() {
     roundRect(ctx, 60, 420, 780, 450, 24);
     ctx.fill();
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#1e293b';
+    ctx.fillStyle = '#1D1C19';
     ctx.font = `bold 24px ${FONT}`;
     ctx.fillText('本周专注分布（分钟）', 100, 468);
 
@@ -226,9 +281,9 @@ export default function HomePage() {
     const chartY = 510;
     const chartW = 680;
     const chartH = 270;
-    const maxSec = Math.max(...weekDays.map((d) => d.totalSeconds || 0), 1);
+    const maxSec = Math.max(...weekDays.map((d) => d.totalSeconds || 0), 0) || 1;
     // 基线
-    ctx.strokeStyle = '#e2e8f0';
+    ctx.strokeStyle = '#EFECE4';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(chartX, chartY + chartH);
@@ -243,24 +298,24 @@ export default function HomePage() {
       const x = chartX + i * slot + (slot - barW) / 2;
       const y = chartY + chartH - barH;
       if (barH > 0) {
-        ctx.fillStyle = d.isToday ? '#6366f1' : '#a5b4fc';
+        ctx.fillStyle = d.isToday ? '#D98B2B' : '#98C7B4';
         roundRect(ctx, x, y, barW, barH, 8);
         ctx.fill();
-        ctx.fillStyle = '#475569';
+        ctx.fillStyle = '#5F5A50';
         ctx.font = `bold 15px ${FONT}`;
         ctx.textAlign = 'center';
         ctx.fillText(`${Math.round(sec / 60)}m`, x + barW / 2, y - 8);
       } else {
-        ctx.fillStyle = '#cbd5e1';
+        ctx.fillStyle = '#C5BEB0';
         ctx.font = `14px ${FONT}`;
         ctx.textAlign = 'center';
         ctx.fillText('0', x + barW / 2, chartY + chartH - 10);
       }
-      ctx.fillStyle = d.isToday ? '#4f46e5' : '#64748b';
+      ctx.fillStyle = d.isToday ? '#265C4B' : '#7B7568';
       ctx.font = `${d.isToday ? 'bold ' : ''}18px ${FONT}`;
       ctx.textAlign = 'center';
       ctx.fillText(d.isToday ? '今天' : `周${d.dayLabel}`, x + barW / 2, chartY + chartH + 34);
-      ctx.fillStyle = '#94a3b8';
+      ctx.fillStyle = '#9E9789';
       ctx.font = `14px ${FONT}`;
       ctx.fillText((d.date || '').slice(5), x + barW / 2, chartY + chartH + 58);
     });
@@ -270,43 +325,43 @@ export default function HomePage() {
     roundRect(ctx, 60, 900, 780, 180, 24);
     ctx.fill();
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#1e293b';
+    ctx.fillStyle = '#1D1C19';
     ctx.font = `bold 24px ${FONT}`;
     ctx.fillText('本周目标进度', 100, 950);
     if (goalMin > 0) {
       ctx.textAlign = 'right';
-      ctx.fillStyle = '#64748b';
+      ctx.fillStyle = '#7B7568';
       ctx.font = `18px ${FONT}`;
       ctx.fillText(`${weekMinutes} / ${goalMin} 分钟`, 800, 950);
       const barX = 100;
       const barY = 985;
       const barW = 700;
       const barH = 26;
-      ctx.fillStyle = '#e2e8f0';
+      ctx.fillStyle = '#EFECE4';
       roundRect(ctx, barX, barY, barW, barH, 13);
       ctx.fill();
       if (goalPct > 0) {
         const fillW = Math.max(26, (barW * goalPct) / 100);
         const g2 = ctx.createLinearGradient(barX, 0, barX + barW, 0);
-        g2.addColorStop(0, '#34d399');
-        g2.addColorStop(1, '#0d9488');
+        g2.addColorStop(0, '#67A990');
+        g2.addColorStop(1, '#265C4B');
         ctx.fillStyle = g2;
         roundRect(ctx, barX, barY, Math.min(barW, fillW), barH, 13);
         ctx.fill();
       }
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#475569';
+      ctx.fillStyle = '#46423B';
       ctx.font = `bold 16px ${FONT}`;
       ctx.fillText(`${goalPct}%`, 450, 1045);
     } else {
-      ctx.fillStyle = '#94a3b8';
+      ctx.fillStyle = '#9E9789';
       ctx.font = `18px ${FONT}`;
       ctx.fillText('尚未设置周目标', 100, 1000);
     }
 
     // 页脚
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#94a3b8';
+    ctx.fillStyle = '#9E9789';
     ctx.font = `16px ${FONT}`;
     ctx.fillText(`生成时间：${cstTodayStr()} · 虚拟自习室`, width / 2, 1140);
 
@@ -320,23 +375,33 @@ export default function HomePage() {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
+      toast.success('周报图片已导出');
     }, 'image/png');
   };
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600" />
+      <div className="min-h-screen pb-20">
+        <AppHeader active="home" />
+        <HomeSkeleton />
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="text-center">
-          <p className="text-red-500">{error}</p>
-          <button onClick={() => navigate('/lobby')} className="mt-4 text-primary-600 hover:underline">返回大厅</button>
+      <div className="min-h-screen pb-20">
+        <AppHeader active="home" />
+        <div className="mx-auto max-w-md px-4 py-24 text-center">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-rose-200 bg-rose-50 text-rose-600">
+            <Icon name="alertCircle" className="h-6 w-6" />
+          </div>
+          <p className="text-lg font-semibold text-ink-900">{error}</p>
+          <p className="mt-1 text-sm text-ink-400">请检查服务是否正常运行，或刷新页面重试。</p>
+          <div className="mt-6 flex justify-center gap-3">
+            <Button variant="secondary" onClick={() => window.location.reload()}>刷新页面</Button>
+            <Button onClick={() => navigate('/lobby')}>进入自习大厅</Button>
+          </div>
         </div>
       </div>
     );
@@ -355,7 +420,7 @@ export default function HomePage() {
     ? new Date(joinDate).toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' })
     : '未知';
 
-  const maxWeekSec = Math.max(...(dash.weekDays || []).map(d => d.totalSeconds), 1);
+  const todayLabel = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date());
 
   // ====== 周目标进度 ======
   const weekMinutes = Math.floor((dash.weekTotalSeconds || 0) / 60);
@@ -378,285 +443,338 @@ export default function HomePage() {
   ];
   const monthTotalSeconds = calendarDays.reduce((s, d) => s + (d.totalSeconds || 0), 0);
   const todayStr = cstTodayStr();
+  const hasWeekData = (dash.weekDays || []).some((d) => d.totalSeconds > 0);
 
   return (
-    <div className="min-h-screen bg-gray-50 pb-20">
-      {/* ====== 顶部个人卡片 ====== */}
-      <div className="bg-gradient-to-br from-primary-600 via-primary-700 to-indigo-800 text-white">
-        <div className="max-w-2xl mx-auto px-6 pt-8 pb-10">
-          {/* 顶部操作栏 */}
-          <div className="flex justify-between items-start mb-6">
-            <button onClick={() => navigate('/lobby')} className="text-white/70 hover:text-white text-sm flex items-center gap-1 transition">
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-              </svg>
-              自习室
-            </button>
-            <div className="flex gap-3">
-              <button onClick={handleLogout} className="text-white/60 hover:text-white text-sm transition">
-                退出登录
-              </button>
-            </div>
+    <div className="min-h-screen pb-20">
+      <AppHeader active="home" />
+
+      <main className="mx-auto max-w-6xl px-4 pt-8 sm:px-6 sm:pt-10">
+        {/* 问候 */}
+        <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
+          <div className="animate-slide-up">
+            <p className="eyebrow">个人空间</p>
+            <h1 className="mt-2 text-[28px] font-bold tracking-tight text-ink-900 sm:text-[34px]">
+              {greetingText()}，{user?.nickname}
+            </h1>
+            <p className="mt-2 flex items-center gap-1.5 text-sm text-ink-400">
+              <Icon name="calendar" className="h-4 w-4" />
+              {todayLabel}
+              <span className="mx-1 text-ink-200">·</span>
+              按自己的节奏来就好
+            </p>
           </div>
-
-          {/* 头像 + 昵称 */}
-          <div className="flex items-center gap-4">
-            <div className={`w-16 h-16 rounded-full bg-gradient-to-br ${avatarColor(user?.nickname)} flex items-center justify-center text-white text-2xl font-bold shadow-lg ring-4 ring-white/20`}>
-              {(user?.nickname || '?').charAt(0).toUpperCase()}
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold">{user?.nickname}</h1>
-              <p className="text-white/60 text-sm mt-1">📅 {formatJoinDate} 加入</p>
-            </div>
+          <div className="flex items-center gap-2.5">
+            <Button variant="secondary" size="md" onClick={() => navigate('/lobby', { state: { openCreate: true } })}>
+              <Icon name="plus" className="h-4 w-4" />
+              创建房间
+            </Button>
+            <Button size="md" onClick={() => navigate('/lobby')}>
+              进入自习大厅
+              <Icon name="arrowRight" className="h-4 w-4" />
+            </Button>
           </div>
         </div>
-      </div>
 
-      {/* ====== 快捷入口 ====== */}
-      <div className="max-w-2xl mx-auto px-6 -mt-5">
-        <div className="bg-white rounded-2xl shadow-lg p-1 grid grid-cols-3">
-          <QuickAction icon="🏠" label="自习大厅" onClick={() => navigate('/lobby')} />
-          <QuickAction icon="➕" label="创建房间" onClick={() => navigate('/lobby', { state: { openCreate: true } })} />
-          <QuickAction icon="📖" label="开始专注" onClick={() => navigate('/lobby')} />
+        {/* 数据概览 */}
+        <div className="mt-7 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <StatTile tone="brand" label="累计专注" value={dash.displayTotal} />
+          <StatTile tone="amber" label="今日专注" value={dash.displayToday} />
+          <StatTile tone="rose" label="连续打卡" value={dash.streak > 0 ? `${dash.streak} 天` : '0 天'} />
+          <StatTile tone="sky" label="学习次数" value={`${dash.sessionCount} 次`} />
         </div>
-      </div>
 
-      {/* ====== 数据概览 ====== */}
-      <div className="max-w-2xl mx-auto px-6 mt-6">
-        <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3">学习概览</h2>
-        <div className="grid grid-cols-2 gap-3">
-          <StatTile icon="📊" label="累计专注" value={dash.displayTotal} color="text-primary-600" bg="bg-primary-50" />
-          <StatTile icon="📅" label="今日专注" value={dash.displayToday} color="text-amber-600" bg="bg-amber-50" />
-          <StatTile icon="🔥" label="连续天数" value={dash.streak > 0 ? `${dash.streak} 天` : '0 天'} color="text-red-600" bg="bg-red-50" />
-          <StatTile icon="✅" label="学习次数" value={`${dash.sessionCount} 次`} color="text-emerald-600" bg="bg-emerald-50" />
-        </div>
-      </div>
-
-      {/* ====== 本周热力图 ====== */}
-      <div className="max-w-2xl mx-auto px-6 mt-6">
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wider">本周学习</h2>
-          <button
-            onClick={handleExportReport}
-            className="text-xs px-3 py-1.5 bg-white border border-gray-200 rounded-lg text-primary-600 hover:bg-primary-50 hover:border-primary-200 transition font-medium"
-            title="把本周学习数据导出成一张图片，适合发朋友圈/群打卡"
-          >
-            📤 导出周报图片
-          </button>
-        </div>
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
-          <div className="grid grid-cols-7 gap-2">
-            {(dash.weekDays || []).map((day) => {
-              const height = Math.max(6, (day.totalSeconds / maxWeekSec) * 100);
-              const hasData = day.totalSeconds > 0;
-              return (
-                <div key={day.date} className="flex flex-col items-center gap-1.5">
-                  <div className="w-full flex items-end justify-center" style={{ minHeight: '110px' }}>
-                    <div
-                      className={`w-full max-w-[32px] rounded-t-md transition-all duration-500 ${
-                        day.isToday
-                          ? hasData ? 'bg-primary-500 shadow-sm' : 'bg-primary-100'
-                          : hasData ? 'bg-primary-300' : 'bg-gray-100'
-                      }`}
-                      style={{ height: `${height}px` }}
-                      title={`${day.date}: ${day.displayTime}`}
-                    />
-                  </div>
-                  <span className={`text-xs font-mono ${hasData ? 'text-gray-600 font-medium' : 'text-gray-300'}`}>
-                    {day.displayTime}
-                  </span>
-                  <span className={`text-xs font-medium ${
-                    day.isToday ? 'text-primary-600 bg-primary-50 px-2 py-0.5 rounded-full' : 'text-gray-400'
-                  }`}>
-                    {day.isToday ? '今天' : `周${day.dayLabel}`}
-                  </span>
+        <div className="mt-6 grid gap-6 lg:grid-cols-12">
+          {/* 左列 */}
+          <div className="space-y-6 lg:col-span-8">
+            {/* 本周柱状图 */}
+            <Card className="animate-slide-up">
+              <SectionTitle
+                icon="barChart"
+                title="本周专注"
+                subtitle={hasWeekData ? '每天一点点，积累会自己说话' : '这一周还没有开始记录'}
+                right={
+                  <Button variant="secondary" size="sm" onClick={handleExportReport} title="把本周学习数据导出成一张图片">
+                    <Icon name="download" className="h-3.5 w-3.5" />
+                    导出周报
+                  </Button>
+                }
+              />
+              <div className="relative pt-6">
+                {/* 背景网格线 */}
+                <div className="pointer-events-none absolute inset-x-0 top-6 flex h-[168px] flex-col justify-between">
+                  {[0, 1, 2, 3].map((i) => (
+                    <div key={i} className="border-t border-dashed border-ink-100" />
+                  ))}
                 </div>
-              );
-            })}
-          </div>
-          {(dash.weekDays || []).every(d => d.totalSeconds === 0) && (
-            <p className="text-center text-gray-400 text-sm mt-2">本周还没有专注记录，快去自习吧！</p>
-          )}
-        </div>
-      </div>
-
-      {/* ====== 本周目标 ====== */}
-      <div className="max-w-2xl mx-auto px-6 mt-6">
-        <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3">本周目标</h2>
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-sm font-semibold text-gray-700">🎯 周专注目标</span>
-            <span className="text-xs text-gray-400">
-              {goalMin > 0 ? `本周 ${weekMinutes} / ${goalMin} 分钟` : '未设置'}
-            </span>
-          </div>
-          {goalMin > 0 ? (
-            <>
-              <div className="w-full bg-gray-100 rounded-full h-2.5 overflow-hidden">
-                <div
-                  className="bg-gradient-to-r from-emerald-400 to-teal-500 h-2.5 rounded-full transition-all"
-                  style={{ width: `${goalPct}%` }}
-                />
+                <div className="relative grid grid-cols-7 gap-2 sm:gap-3">
+                  {(dash.weekDays || []).map((day) => {
+                    const height = day.totalSeconds > 0
+                      ? Math.max(5, (day.totalSeconds / Math.max(...(dash.weekDays || []).map((d) => d.totalSeconds), 1)) * 100)
+                      : 0;
+                    const hasData = day.totalSeconds > 0;
+                    return (
+                      <div key={day.date} className="flex min-w-0 flex-col items-center">
+                        <span className={`mb-2 text-[10px] font-mono sm:text-[11px] ${hasData ? 'text-ink-600' : 'text-ink-300'}`}>
+                          {hasData ? day.displayTime : '0'}
+                        </span>
+                        <div className="flex h-[140px] w-full items-end justify-center">
+                          <div
+                            className={`w-full max-w-[34px] rounded-lg transition-all duration-500 ${
+                              day.isToday
+                                ? hasData ? 'bg-amber-500 shadow-sm' : 'bg-amber-100'
+                                : hasData ? 'bg-brand-300' : 'bg-ink-100'
+                            }`}
+                            style={{ height: hasData ? `${height}%` : '6px' }}
+                            title={`${day.date}: ${day.displayTime}`}
+                          />
+                        </div>
+                        <span className={`mt-3 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                          day.isToday ? 'bg-brand-700 text-cream' : 'text-ink-400'
+                        }`}>
+                          {day.isToday ? '今天' : `周${day.dayLabel}`}
+                        </span>
+                        <span className="mt-1 hidden text-[10px] text-ink-300 sm:block">{(day.date || '').slice(5)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+                {!hasWeekData && (
+                  <p className="mt-5 rounded-xl bg-cream px-4 py-3 text-center text-sm text-ink-400">
+                    本周还没有专注记录，去大厅开一个番茄钟吧。
+                  </p>
+                )}
               </div>
-              <p className="text-xs text-gray-500 mt-2">
-                {goalPct >= 100
-                  ? '🎉 本周目标已完成！'
-                  : `已完成 ${goalPct}%，还差 ${Math.max(0, goalMin - weekMinutes)} 分钟达成`}
-              </p>
-            </>
-          ) : (
-            <p className="text-xs text-gray-400">给自己定个每周专注目标吧，比如每周 600 分钟（10 小时）。</p>
-          )}
-          <form onSubmit={handleSaveGoal} className="mt-3 flex items-center gap-2">
-            <input
-              type="number"
-              min="0"
-              max="10080"
-              step="1"
-              value={goalInput}
-              onChange={(e) => setGoalInput(e.target.value)}
-              placeholder="每周目标分钟数，如 600（0 = 不设）"
-              className="flex-1 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 outline-none"
-            />
-            <button
-              type="submit"
-              disabled={savingGoal}
-              className="px-4 py-2 bg-primary-600 text-white rounded-lg text-sm font-medium hover:bg-primary-700 disabled:opacity-50 transition"
-            >
-              {savingGoal ? '保存中...' : '保存目标'}
-            </button>
-          </form>
-          {goalMsg && (
-            <p className={`text-xs mt-1.5 ${goalMsg === '已保存' ? 'text-emerald-600' : 'text-red-500'}`}>{goalMsg}</p>
-          )}
-        </div>
-      </div>
+            </Card>
 
-      {/* ====== 月历打卡 ====== */}
-      <div className="max-w-2xl mx-auto px-6 mt-6">
-        <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3">月历打卡</h2>
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
-          <div className="flex items-center justify-between mb-3">
-            <button
-              onClick={() => setCalendarMonth((m) => shiftMonth(m, -1))}
-              className="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-500 transition flex items-center justify-center"
-              title="上个月"
-            >
-              ‹
-            </button>
-            <div className="text-sm font-semibold text-gray-700">
-              {calY} 年 {calM} 月
-              <span className="ml-2 text-xs font-normal text-gray-400">
-                本月 {monthTotalSeconds > 0 ? formatMinutesShort(monthTotalSeconds) : '0 分钟'}
-              </span>
-            </div>
-            <button
-              onClick={() => setCalendarMonth((m) => shiftMonth(m, 1))}
-              disabled={calendarMonth >= cstMonthStr()}
-              className="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-500 transition flex items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed"
-              title="下个月"
-            >
-              ›
-            </button>
-          </div>
-
-          <div className="grid grid-cols-7 gap-1.5 text-center text-xs text-gray-400 mb-1.5">
-            {['一', '二', '三', '四', '五', '六', '日'].map((d) => (
-              <div key={d}>{d}</div>
-            ))}
-          </div>
-          <div className="grid grid-cols-7 gap-1.5">
-            {calendarCells.map((cell, idx) => {
-              if (!cell) return <div key={`blank-${idx}`} />;
-              return (
-                <div
-                  key={cell.date}
-                  title={`${cell.date}：${cell.seconds > 0 ? formatMinutesShort(cell.seconds) : '未学习'}`}
-                  className={`aspect-square rounded-lg flex flex-col items-center justify-center text-xs font-medium transition ${heatClass(cell.seconds)} ${
-                    cell.date === todayStr ? 'ring-2 ring-primary-400 ring-offset-1' : ''
-                  }`}
-                >
-                  <span>{cell.day}</span>
-                  {cell.seconds > 0 && (
-                    <span className="text-[10px] opacity-80 leading-none mt-0.5">{Math.round(cell.seconds / 60)}m</span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center justify-between mt-3 text-[11px] text-gray-400">
-            <span>{calendarLoading ? '加载中...' : '颜色越深，当天专注越久'}</span>
-            <span className="flex items-center gap-1">
-              少
-              <i className="w-3 h-3 rounded bg-gray-100 inline-block" />
-              <i className="w-3 h-3 rounded bg-emerald-100 inline-block" />
-              <i className="w-3 h-3 rounded bg-emerald-200 inline-block" />
-              <i className="w-3 h-3 rounded bg-emerald-400 inline-block" />
-              <i className="w-3 h-3 rounded bg-emerald-600 inline-block" />
-              多
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* ====== 最近记录 ====== */}
-      <div className="max-w-2xl mx-auto px-6 mt-6">
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wider">最近记录</h2>
-        </div>
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-          {sessions.length === 0 ? (
-            <div className="text-center py-10">
-              <div className="text-4xl mb-2">📝</div>
-              <p className="text-gray-400">还没有学习记录</p>
-              <p className="text-gray-300 text-sm mt-1">加入房间开始专注吧！</p>
-            </div>
-          ) : (
-            sessions.map((s, i) => (
-              <div key={s.id} className={`flex items-center justify-between p-4 hover:bg-gray-50 transition ${i !== 0 ? 'border-t border-gray-50' : ''}`}>
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 bg-primary-100 text-primary-600 rounded-full flex items-center justify-center flex-shrink-0">
-                    <span className="text-sm">📖</span>
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-gray-700 truncate">{s.roomName}</p>
-                    <p className="text-xs text-gray-400">
-                      {new Date(s.startTime).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })}
-                      {' · '}
-                      {new Date(s.startTime).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
+            {/* 月历打卡 */}
+            <Card className="animate-slide-up">
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
+                    <Icon name="calendar" className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <h3 className="text-[15px] font-semibold tracking-tight text-ink-900">月历打卡</h3>
+                    <p className="mt-0.5 text-xs text-ink-400">
+                      {calY} 年 {calM} 月 · 本月 {monthTotalSeconds > 0 ? formatMinutesShort(monthTotalSeconds) : '0 分钟'}
                     </p>
                   </div>
                 </div>
-                <span className="text-sm font-bold text-primary-600 tabular-nums ml-3 flex-shrink-0">{s.displayDuration}</span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() => setCalendarMonth((m) => shiftMonth(m, -1))}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-ink-200 bg-white text-ink-500 transition hover:bg-ink-50"
+                    title="上个月"
+                  >
+                    <Icon name="chevronLeft" className="h-4 w-4" />
+                  </button>
+                  <span className="min-w-[84px] text-center text-sm font-semibold text-ink-700">
+                    {calY}.{String(calM).padStart(2, '0')}
+                  </span>
+                  <button
+                    onClick={() => setCalendarMonth((m) => shiftMonth(m, 1))}
+                    disabled={calendarMonth >= cstMonthStr()}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-ink-200 bg-white text-ink-500 transition hover:bg-ink-50 disabled:cursor-not-allowed disabled:opacity-35"
+                    title="下个月"
+                  >
+                    <Icon name="chevronRight" className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
-            ))
-          )}
+
+              <div className="mb-2 grid grid-cols-7 gap-1.5 text-center text-[11px] font-medium text-ink-400">
+                {['一', '二', '三', '四', '五', '六', '日'].map((d) => (
+                  <div key={d} className="py-1">{d}</div>
+                ))}
+              </div>
+              <div className="grid grid-cols-7 gap-1.5">
+                {calendarCells.map((cell, idx) => {
+                  if (!cell) return <div key={`blank-${idx}`} className="aspect-square" />;
+                  return (
+                    <div
+                      key={cell.date}
+                      title={`${cell.date}：${cell.seconds > 0 ? formatMinutesShort(cell.seconds) : '未学习'}`}
+                      className={`aspect-square rounded-xl flex flex-col items-center justify-center text-xs font-medium transition ${heatClass(cell.seconds)} ${
+                        cell.date === todayStr ? 'ring-2 ring-amber-400 ring-offset-2 ring-offset-white' : ''
+                      }`}
+                    >
+                      <span className="leading-none">{cell.day}</span>
+                      {cell.seconds > 0 && (
+                        <span className="mt-1 text-[9px] leading-none opacity-80">{Math.round(cell.seconds / 60)}m</span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-ink-100 pt-3 text-[11px] text-ink-400">
+                <span>{calendarLoading ? '加载中...' : '颜色越深，当天专注越久'}</span>
+                <span className="flex items-center gap-1.5">
+                  少
+                  <span className="h-3 w-3 rounded-md bg-ink-50" />
+                  <span className="h-3 w-3 rounded-md bg-brand-100" />
+                  <span className="h-3 w-3 rounded-md bg-brand-200" />
+                  <span className="h-3 w-3 rounded-md bg-brand-400" />
+                  <span className="h-3 w-3 rounded-md bg-brand-600" />
+                  多
+                </span>
+              </div>
+            </Card>
+
+            {/* 最近记录 */}
+            <Card padded={false} className="overflow-hidden animate-slide-up">
+              <div className="px-5 pb-1 pt-5">
+                <SectionTitle icon="clock" title="最近记录" subtitle="最近 10 次专注" />
+              </div>
+              {sessions.length === 0 ? (
+                <EmptyState
+                  icon="bookOpen"
+                  title="还没有学习记录"
+                  description="加入一个房间，开始第一段专注。"
+                  action={<Button size="sm" onClick={() => navigate('/lobby')}>去大厅看看</Button>}
+                />
+              ) : (
+                <div className="divide-y divide-ink-100/80">
+                  {sessions.map((s) => (
+                    <div key={s.id} className="flex items-center justify-between gap-4 px-5 py-3.5 transition hover:bg-cream/60">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
+                          <Icon name="bookOpen" className="h-4 w-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-ink-800">{s.roomName}</p>
+                          <p className="mt-0.5 text-xs text-ink-400">
+                            {new Date(s.startTime).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })}
+                            {' · '}
+                            {new Date(s.startTime).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="flex-shrink-0 rounded-lg bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-800 tabular-nums">
+                        {s.displayDuration}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+          </div>
+
+          {/* 右列 */}
+          <div className="space-y-6 lg:col-span-4">
+            {/* 个人卡片 */}
+            <Card className="animate-slide-up">
+              <div className="flex items-center gap-4">
+                <Avatar nickname={user?.nickname} size="xl" className="rounded-2xl" />
+                <div className="min-w-0">
+                  <p className="truncate text-lg font-bold tracking-tight text-ink-900">{user?.nickname}</p>
+                  <p className="mt-1 text-xs text-ink-400">{formatJoinDate} 加入</p>
+                  {dash.streak > 0 && (
+                    <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                      <Icon name="flame" className="h-3 w-3" /> 已连续专注 {dash.streak} 天
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="mt-5 grid grid-cols-2 gap-2.5">
+                <button
+                  onClick={() => navigate('/lobby')}
+                  className="flex flex-col items-start gap-1 rounded-xl border border-ink-200 bg-white p-3 text-left transition hover:border-brand-200 hover:bg-brand-50/50"
+                >
+                  <Icon name="bookOpen" className="h-4 w-4 text-brand-700" />
+                  <span className="text-xs font-medium text-ink-700">进入大厅</span>
+                </button>
+                <button
+                  onClick={() => navigate('/lobby', { state: { openCreate: true } })}
+                  className="flex flex-col items-start gap-1 rounded-xl border border-ink-200 bg-white p-3 text-left transition hover:border-brand-200 hover:bg-brand-50/50"
+                >
+                  <Icon name="plus" className="h-4 w-4 text-brand-700" />
+                  <span className="text-xs font-medium text-ink-700">创建房间</span>
+                </button>
+              </div>
+            </Card>
+
+            {/* 周目标 */}
+            <Card className="animate-slide-up">
+              <SectionTitle icon="target" title="本周目标" subtitle="给自己一个温和的约束" />
+              <div className="flex items-center gap-5">
+                <div className="relative h-[108px] w-[108px] flex-shrink-0">
+                  <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90">
+                    <circle cx="60" cy="60" r="50" fill="none" stroke="#EFECE4" strokeWidth="10" />
+                    <circle
+                      cx="60" cy="60" r="50" fill="none"
+                      stroke={goalPct >= 100 ? '#D98B2B' : '#438C73'}
+                      strokeWidth="10" strokeLinecap="round"
+                      strokeDasharray="314"
+                      strokeDashoffset={314 - (314 * Math.min(goalPct, 100)) / 100}
+                      className="transition-all duration-700"
+                    />
+                  </svg>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center">
+                    <span className="text-2xl font-bold tracking-tight text-ink-900 tabular-nums">
+                      {goalMin > 0 ? `${goalPct}%` : '—'}
+                    </span>
+                    <span className="text-[10px] text-ink-400">已完成</span>
+                  </div>
+                </div>
+                <div className="min-w-0 flex-1">
+                  {goalMin > 0 ? (
+                    <>
+                      <p className="text-sm font-semibold text-ink-800">
+                        {weekMinutes} <span className="font-normal text-ink-400">/ {goalMin} 分钟</span>
+                      </p>
+                      <p className="mt-1.5 text-xs leading-relaxed text-ink-400">
+                        {goalPct >= 100
+                          ? '本周目标已经完成，做得很棒。'
+                          : `还差 ${Math.max(0, goalMin - weekMinutes)} 分钟达成`}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-xs leading-relaxed text-ink-400">
+                      还没有设置目标。比如每周 600 分钟（10 小时）。
+                    </p>
+                  )}
+                </div>
+              </div>
+              <form onSubmit={handleSaveGoal} className="mt-5 space-y-2.5">
+                <Input
+                  type="number"
+                  min="0"
+                  max="10080"
+                  step="1"
+                  value={goalInput}
+                  onChange={(e) => setGoalInput(e.target.value)}
+                  placeholder="每周分钟数，如 600（0 = 不设）"
+                  inputClassName="py-2 text-sm"
+                  aria-label="每周目标分钟数"
+                />
+                <Button type="submit" variant="soft" size="sm" loading={savingGoal} className="w-full">
+                  {savingGoal ? '保存中...' : '保存目标'}
+                </Button>
+              </form>
+              {goalMsg && (
+                <p className={`mt-2 text-xs ${goalMsg === '已保存' ? 'text-brand-700' : 'text-rose-600'}`}>{goalMsg}</p>
+              )}
+            </Card>
+
+            {/* 小提示 */}
+            <div className="rounded-2xl border border-dashed border-ink-300/80 bg-cream/50 p-5">
+              <div className="flex items-start gap-3">
+                <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
+                  <Icon name="sparkles" className="h-4 w-4" />
+                </span>
+                <div>
+                  <p className="text-sm font-semibold text-ink-800">专注小贴士</p>
+                  <p className="mt-1 text-xs leading-relaxed text-ink-400">
+                    开始前把手机放远一点，选一个 25 分钟番茄钟；结束后起身活动几分钟，再开始下一轮。
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
-      </div>
-    </div>
-  );
-}
-
-// 快捷入口
-function QuickAction({ icon, label, onClick }) {
-  return (
-    <button onClick={onClick} className="flex flex-col items-center gap-1 py-3 rounded-xl hover:bg-gray-50 transition active:scale-95">
-      <span className="text-2xl">{icon}</span>
-      <span className="text-xs text-gray-600 font-medium">{label}</span>
-    </button>
-  );
-}
-
-// 统计方块
-function StatTile({ icon, label, value, color, bg }) {
-  return (
-    <div className={`${bg} rounded-xl p-4 flex items-center gap-3`}>
-      <span className="text-2xl">{icon}</span>
-      <div className="min-w-0">
-        <p className="text-xs text-gray-500">{label}</p>
-        <p className={`text-base font-bold ${color} truncate`}>{value}</p>
-      </div>
+      </main>
     </div>
   );
 }

@@ -2,6 +2,9 @@ import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
+import AuthLayout from '../components/AuthLayout';
+import { Button, Input } from '../components/ui';
+import Icon from '../components/Icon';
 
 export default function RegisterPage() {
   const { register } = useAuth();
@@ -11,6 +14,7 @@ export default function RegisterPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [inviteCode, setInviteCode] = useState('');
   const [inviteRequired, setInviteRequired] = useState(null); // null=加载中/未知，true=必填，false=未开启
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -42,98 +46,93 @@ export default function RegisterPage() {
     }
   };
 
+  const passwordToggle = (
+    <button
+      type="button"
+      onClick={() => setShowPassword((v) => !v)}
+      className="rounded-lg p-2 text-ink-400 transition hover:bg-ink-100 hover:text-ink-600"
+      aria-label={showPassword ? '隐藏密码' : '显示密码'}
+      tabIndex={-1}
+    >
+      <Icon name={showPassword ? 'eyeOff' : 'eye'} className="h-4 w-4" />
+    </button>
+  );
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50 flex items-center justify-center p-4">
-      <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-          <div className="text-6xl mb-3">📚</div>
-          <h1 className="text-3xl font-bold text-gray-800">虚拟自习室</h1>
-          <p className="text-gray-500 mt-2">创建账户，开始专注学习之旅</p>
-        </div>
+    <AuthLayout title="创建一张书桌" subtitle="注册一个账户，开始记录每一次专注。">
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {error && (
+          <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-sm text-rose-700 animate-fade-in">
+            <Icon name="alertCircle" className="mt-0.5 h-4 w-4 flex-shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
 
-        <div className="bg-white rounded-2xl shadow-lg p-8">
-          <h2 className="text-xl font-semibold text-gray-700 mb-6 text-center">注册账户</h2>
+        <Input
+          id="register-nickname"
+          label="昵称"
+          type="text"
+          value={nickname}
+          onChange={(e) => setNickname(e.target.value)}
+          placeholder="2-20 个字符"
+          maxLength={20}
+          autoComplete="username"
+          icon="user"
+          autoFocus
+        />
 
-          {error && (
-            <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-red-600 text-sm">
-              {error}
-            </div>
-          )}
+        <Input
+          id="register-password"
+          label="密码"
+          type={showPassword ? 'text' : 'password'}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder="至少 6 位"
+          maxLength={64}
+          autoComplete="new-password"
+          icon="lock"
+          rightSlot={passwordToggle}
+        />
 
-          <form onSubmit={handleSubmit} className="space-y-5">
-            <div>
-              <label className="block text-sm font-medium text-gray-600 mb-1.5">昵称</label>
-              <input
-                type="text"
-                value={nickname}
-                onChange={(e) => setNickname(e.target.value)}
-                className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none transition"
-                placeholder="2-20 个字符"
-                maxLength={20}
-                autoFocus
-              />
-            </div>
+        <Input
+          id="register-confirm"
+          label="确认密码"
+          type={showPassword ? 'text' : 'password'}
+          value={confirmPassword}
+          onChange={(e) => setConfirmPassword(e.target.value)}
+          placeholder="再次输入密码"
+          maxLength={64}
+          autoComplete="new-password"
+          icon="lock"
+        />
 
-            <div>
-              <label className="block text-sm font-medium text-gray-600 mb-1.5">密码</label>
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none transition"
-                placeholder="至少 6 位"
-                maxLength={64}
-                autoComplete="new-password"
-              />
-            </div>
+        {inviteRequired !== false && (
+          <Input
+            id="register-invite"
+            label={`邀请码${inviteRequired ? '' : '（如已开启）'}`}
+            type="text"
+            value={inviteCode}
+            onChange={(e) => setInviteCode(e.target.value)}
+            placeholder={inviteRequired ? '请输入管理员提供的邀请码' : '如管理员开启了邀请码注册，请填写'}
+            maxLength={64}
+            autoComplete="off"
+            icon="key"
+            hint={inviteRequired ? '当前站点已开启邀请码注册' : undefined}
+          />
+        )}
 
-            <div>
-              <label className="block text-sm font-medium text-gray-600 mb-1.5">确认密码</label>
-              <input
-                type="password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none transition"
-                placeholder="再次输入密码"
-                maxLength={64}
-                autoComplete="new-password"
-              />
-            </div>
+        <Button type="submit" size="lg" loading={loading} className="mt-2 w-full">
+          {loading ? '注册中...' : '注册并进入'}
+          {!loading && <Icon name="arrowRight" className="h-4 w-4" />}
+        </Button>
+      </form>
 
-            {inviteRequired !== false && (
-              <div>
-                <label className="block text-sm font-medium text-gray-600 mb-1.5">
-                  邀请码{inviteRequired ? '' : '（如已开启）'}
-                </label>
-                <input
-                  type="text"
-                  value={inviteCode}
-                  onChange={(e) => setInviteCode(e.target.value)}
-                  className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none transition"
-                  placeholder={inviteRequired ? '请输入管理员提供的邀请码' : '如管理员开启了邀请码注册，请填写'}
-                  maxLength={64}
-                  autoComplete="off"
-                />
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full py-3 bg-primary-600 text-white rounded-lg font-medium hover:bg-primary-700 focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed transition"
-            >
-              {loading ? '注册中...' : '注册'}
-            </button>
-          </form>
-
-          <p className="mt-6 text-center text-sm text-gray-500">
-            已有账户？{' '}
-            <Link to="/login" className="text-primary-600 hover:text-primary-700 font-medium">
-              立即登录
-            </Link>
-          </p>
-        </div>
-      </div>
-    </div>
+      <p className="mt-7 text-center text-sm text-ink-500">
+        已有账户？{' '}
+        <Link to="/login" className="font-semibold text-brand-700 underline-offset-4 hover:underline">
+          直接登录
+        </Link>
+      </p>
+    </AuthLayout>
   );
 }

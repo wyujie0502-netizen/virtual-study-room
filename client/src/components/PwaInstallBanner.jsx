@@ -1,13 +1,29 @@
 import { useState, useEffect, useCallback } from 'react';
+import { LogoMark } from './Logo';
+import Icon from './Icon';
+import { Button } from './ui';
 
 export default function PwaInstallBanner() {
   const [show, setShow] = useState(false);
 
+  const handleInstalled = useCallback(() => setShow(false), []);
+
   const check = useCallback(() => {
+    // 用户主动关闭过就不再打扰
+    try {
+      if (localStorage.getItem('vsr_pwa_dismissed') === '1') return;
+    } catch (e) { /* 忽略隐私模式下的存储异常 */ }
     // 直接读全局变量，不做状态中转
     if (window.__pwaInstallPrompt && !window.__pwaInstalled) {
       setShow(true);
     }
+  }, []);
+
+  const handleDismiss = useCallback(() => {
+    try {
+      localStorage.setItem('vsr_pwa_dismissed', '1');
+    } catch (e) { /* 忽略 */ }
+    setShow(false);
   }, []);
 
   useEffect(() => {
@@ -16,11 +32,17 @@ export default function PwaInstallBanner() {
 
     // 持续监听
     window.addEventListener('pwa:installable', check);
-    window.addEventListener('pwa:installed', () => setShow(false));
+    window.addEventListener('pwa:installed', handleInstalled);
 
     // 兜底：每秒轮询一次，持续 60 秒（确保不遗漏）
     let ticks = 0;
     const timer = setInterval(() => {
+      try {
+        if (localStorage.getItem('vsr_pwa_dismissed') === '1') {
+          clearInterval(timer);
+          return;
+        }
+      } catch (e) { /* 忽略 */ }
       if (window.__pwaInstallPrompt && !window.__pwaInstalled) {
         setShow(true);
         clearInterval(timer);
@@ -30,10 +52,10 @@ export default function PwaInstallBanner() {
 
     return () => {
       window.removeEventListener('pwa:installable', check);
-      window.removeEventListener('pwa:installed', () => setShow(false));
+      window.removeEventListener('pwa:installed', handleInstalled);
       clearInterval(timer);
     };
-  }, [check]);
+  }, [check, handleInstalled]);
 
   const handleInstall = async () => {
     const prompt = window.__pwaInstallPrompt;
@@ -47,24 +69,21 @@ export default function PwaInstallBanner() {
   if (!show) return null;
 
   return (
-    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-lg">
-      <div className="bg-gradient-to-r from-primary-600 to-indigo-600 text-white rounded-2xl shadow-2xl p-4 flex items-center gap-4">
-        <div className="text-3xl flex-shrink-0">📚</div>
-        <div className="flex-1 min-w-0">
-          <p className="font-bold text-sm">安装虚拟自习室</p>
-          <p className="text-white/70 text-xs mt-0.5">像普通软件一样在桌面打开</p>
+    <div className="fixed bottom-4 right-4 z-40 w-[calc(100%-2rem)] max-w-sm animate-slide-up">
+      <div className="flex items-center gap-3.5 rounded-2xl border border-ink-200/70 bg-cream/95 p-3.5 pr-3.5 shadow-lift backdrop-blur">
+        <LogoMark className="h-10 w-10 flex-shrink-0" />
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold text-ink-900">把自习室装到桌面</p>
+          <p className="mt-0.5 text-xs text-ink-400">像普通软件一样打开，专注更方便</p>
         </div>
+        <Button size="sm" onClick={handleInstall}>安装</Button>
         <button
-          onClick={handleInstall}
-          className="flex-shrink-0 px-5 py-2.5 bg-white text-primary-700 rounded-xl text-sm font-bold hover:bg-gray-100 transition active:scale-95"
+          type="button"
+          onClick={handleDismiss}
+          className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg text-ink-400 transition hover:bg-ink-100 hover:text-ink-600"
+          aria-label="关闭安装提示"
         >
-          安装
-        </button>
-        <button
-          onClick={() => setShow(false)}
-          className="flex-shrink-0 w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 text-white/60 hover:text-white text-xs transition flex items-center justify-center"
-        >
-          ✕
+          <Icon name="x" className="h-4 w-4" />
         </button>
       </div>
     </div>

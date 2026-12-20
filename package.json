@@ -7,7 +7,9 @@
     "dev:server": "cd server && node index.js",
     "dev:client": "cd client && npm run dev",
     "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
-    "start": "npm run dev"
+    "start": "npm run dev",
+    "seed:demo": "node server/scripts/seed-demo.js",
+    "demo": "node server/scripts/start-demo.js"
   },
   "keywords": ["study", "pomodoro", "virtual-room"],
   "license": "MIT",

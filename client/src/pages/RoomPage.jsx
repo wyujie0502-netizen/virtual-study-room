@@ -1,14 +1,16 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { useParams, useNavigate, useLocation } from 'react-router-dom';
+import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import api from '../services/api';
-import { whiteNoisePlayer } from '../utils/sounds';
+import { whiteNoisePlayer, playChime } from '../utils/sounds';
 import Timer from '../components/Timer';
 import MemberList from '../components/MemberList';
 import ChatBox from '../components/ChatBox';
 import Leaderboard from '../components/Leaderboard';
 import WhiteNoise from '../components/WhiteNoise';
+import Icon, { cx } from '../components/Icon';
+import { Avatar, Badge, Button, ConfirmDialog, Input, Modal, RoomTypeBadge } from '../components/ui';
 
 const INITIAL_TIMER = {
   mode: 'pomodoro', phase: 'idle', pausedPhase: null, pausedReason: null,
@@ -35,6 +37,9 @@ export default function RoomPage() {
   const [fetching, setFetching] = useState(!passedRoom);
   const [fetchError, setFetchError] = useState('');
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
 
   // 密码房直链 / 刷新：HTTP 加入时需要密码输入
   const [passwordNeeded, setPasswordNeeded] = useState(false);
@@ -59,6 +64,19 @@ export default function RoomPage() {
 
   useEffect(() => { dndRef.current = dnd; }, [dnd]);
   useEffect(() => { dndExpandedRef.current = dndExpanded; }, [dndExpanded]);
+
+  // 专注视图：Esc 退出 + 锁定页面滚动
+  useEffect(() => {
+    if (!focusMode) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setFocusMode(false); };
+    document.addEventListener('keydown', onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [focusMode]);
 
   // ==================== HTTP join（仅在无预传数据时执行；支持密码房） ====================
   const tryJoinRoom = useCallback(async (pwd) => {
@@ -143,6 +161,13 @@ export default function RoomPage() {
     const onPhaseChange = (data) => {
       setTimerState((prev) => ({ ...prev, phase: data.phase, pausedPhase: null, pausedReason: null }));
       showToast(data.message, data.message.includes('休息') ? 'success' : 'info');
+      // 计时结束提示音：专注/倒计时完成播放上行提示音，休息结束播放下行提示音
+      const msg = data.message || '';
+      if (data.phase === 'resting' || msg.includes('倒计时结束')) {
+        playChime('focusDone');
+      } else if (msg.includes('休息时间结束')) {
+        playChime('restDone');
+      }
     };
     const onTimerCancelled = () => setTimerState({ ...INITIAL_TIMER });
     const onChatMessage = (data) => {
@@ -229,13 +254,21 @@ export default function RoomPage() {
     leaveRoomAndGo('/home');
   }, [leaveRoomAndGo]);
 
-  const handleDeleteRoom = useCallback(async () => {
-    if (!window.confirm('确定要删除这个房间吗？此操作不可撤销。')) return;
+  const handleDeleteRoom = useCallback(() => {
+    setShowDeleteConfirm(true);
+  }, []);
+
+  const confirmDeleteRoom = useCallback(async () => {
+    setDeleting(true);
     try {
       await api.delete(`/rooms/${roomId}`);
+      setShowDeleteConfirm(false);
       navigate('/lobby');
     } catch (err) {
+      setShowDeleteConfirm(false);
       setError(err.response?.data?.error || '删除失败');
+    } finally {
+      setDeleting(false);
     }
   }, [roomId, navigate]);
 
@@ -305,179 +338,346 @@ export default function RoomPage() {
         tryJoinRoom(passwordInput.trim());
       };
       return (
-        <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-          <div className="bg-white rounded-2xl shadow-xl p-6 w-full max-w-sm mx-4">
-            <div className="text-center mb-4">
-              <div className="text-5xl mb-3">🔐</div>
-              <h3 className="text-lg font-semibold text-gray-800">这是密码房间</h3>
-              <p className="text-sm text-gray-500 mt-1">请输入房间密码后进入（可在大厅房间卡片看到房间名）</p>
+        <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-paper px-4">
+          <div className="pointer-events-none absolute -left-24 -top-24 h-80 w-80 rounded-full bg-brand-200/30 blur-3xl" />
+          <div className="pointer-events-none absolute -bottom-24 -right-24 h-80 w-80 rounded-full bg-amber-200/30 blur-3xl" />
+          <div className="relative w-full max-w-sm animate-scale-in rounded-2xl border border-ink-200/70 bg-cream p-7 shadow-lift">
+            <div className="mb-5 flex justify-center">
+              <span className="flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-200 bg-amber-50 text-amber-700">
+                <Icon name="key" className="h-6 w-6" />
+              </span>
             </div>
-            {joinPasswordError && (
-              <div className="mb-3 p-2.5 bg-red-50 border border-red-200 rounded-lg text-red-600 text-sm">{joinPasswordError}</div>
-            )}
-            <form onSubmit={submitPassword} className="space-y-4">
-              <input
+            <h3 className="text-center text-xl font-bold tracking-tight text-ink-900">这是一间密码房</h3>
+            <p className="mt-2 text-center text-sm leading-relaxed text-ink-400">
+              输入房间密码后即可进入，向创建房间的朋友要一下密码。
+            </p>
+            <form onSubmit={submitPassword} className="mt-6 space-y-4">
+              <Input
                 type="password"
                 value={passwordInput}
                 onChange={(e) => setPasswordInput(e.target.value)}
                 placeholder="请输入房间密码"
                 maxLength={20}
                 autoFocus
-                className="w-full px-3 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 outline-none"
+                icon="lock"
+                error={joinPasswordError || undefined}
               />
-              <div className="flex gap-3">
-                <button type="button" onClick={() => navigate('/lobby')}
-                  className="flex-1 py-2.5 border border-gray-300 rounded-lg text-gray-600 hover:bg-gray-50 transition">
+              <div className="flex gap-2.5">
+                <Button type="button" variant="secondary" className="flex-1" onClick={() => navigate('/lobby')}>
                   返回大厅
-                </button>
-                <button type="submit" disabled={fetching}
-                  className="flex-1 py-2.5 bg-primary-600 text-white rounded-lg font-medium hover:bg-primary-700 disabled:opacity-50 transition">
+                </Button>
+                <Button type="submit" loading={fetching} className="flex-1">
                   {fetching ? '验证中...' : '进入房间'}
-                </button>
+                </Button>
               </div>
             </form>
+            <div className="mt-5 text-center">
+              <Link to="/" className="text-xs text-ink-400 underline-offset-4 hover:text-ink-600 hover:underline">返回首页</Link>
+            </div>
           </div>
         </div>
       );
     }
 
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="text-center max-w-sm">
-          {fetching ? (
-            <>
-              <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600 mx-auto" />
-              <p className="mt-4 text-gray-500">加入房间中...</p>
-            </>
-          ) : (
-            <>
-              <div className="text-5xl mb-4">😕</div>
-              <p className="text-red-500 font-medium">{fetchError || '无法加入房间'}</p>
-              <button onClick={() => navigate('/lobby')} className="mt-4 px-6 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition">
-                返回大厅
-              </button>
-            </>
-          )}
-        </div>
+      <div className="flex min-h-screen items-center justify-center bg-paper px-4">
+        {fetching ? (
+          <div className="flex flex-col items-center text-center animate-fade-in">
+            <span className="flex h-14 w-14 items-center justify-center rounded-2xl border border-brand-200 bg-white text-brand-700 shadow-soft">
+              <Icon name="bookOpen" className="h-6 w-6" />
+            </span>
+            <div className="mt-5 h-5 w-5 animate-spin rounded-full border-2 border-brand-600 border-t-transparent" />
+            <p className="mt-3 text-sm font-medium text-ink-700">正在加入房间...</p>
+            <p className="mt-1 text-xs text-ink-400">稍等一下，正在为你留一个位置</p>
+          </div>
+        ) : (
+          <div className="w-full max-w-sm rounded-2xl border border-ink-200/70 bg-cream p-7 text-center shadow-lift animate-scale-in">
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-rose-200 bg-rose-50 text-rose-600">
+              <Icon name="alertCircle" className="h-6 w-6" />
+            </div>
+            <p className="text-lg font-semibold text-ink-900">无法加入房间</p>
+            <p className="mt-2 text-sm leading-relaxed text-ink-500">{fetchError || '房间可能已关闭或已满员'}</p>
+            <div className="mt-6 flex justify-center gap-2.5">
+              <Button variant="secondary" onClick={() => navigate('/home')}>回个人主页</Button>
+              <Button onClick={() => navigate('/lobby')}>返回大厅</Button>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
 
   const isCreator = room.creator_id === user?.id;
+  const errorTone = error.includes('重连') || error.includes('断开') || error.includes('失败') || error.includes('错误')
+    ? 'border-rose-200 bg-rose-50 text-rose-700'
+    : error.includes('休息') || error.includes('结束') || error.includes('完成')
+    ? 'border-brand-200 bg-brand-50 text-brand-800'
+    : 'border-amber-200 bg-amber-50 text-amber-800';
+  const errorIcon = error.includes('重连') || error.includes('断开') ? 'wifiOff'
+    : error.includes('休息') || error.includes('结束') || error.includes('完成') ? 'checkCircle' : 'info';
 
-  return (
-    <div className="min-h-screen bg-gray-50">
-      <nav className="bg-white shadow-sm border-b border-gray-200 sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <button onClick={handleLeave} className="text-gray-400 hover:text-gray-600 transition p-1" title="离开房间">
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-              </svg>
-            </button>
-            <h1 className="text-lg font-bold text-gray-800 truncate max-w-[200px]">{room.name}</h1>
-            <span className={`text-xs px-2 py-0.5 rounded-full ${room.has_password ? 'bg-amber-100 text-amber-700' : room.is_private ? 'bg-purple-100 text-purple-600' : 'bg-blue-100 text-blue-600'}`}>
-              {room.has_password ? '🔐 密码保护' : room.is_private ? '🔒 私密' : '🌐 公开'}
-            </span>
-            {!connected && <span className="text-xs px-2 py-0.5 bg-red-100 text-red-600 rounded-full animate-pulse">重连中</span>}
+  const timerProps = {
+    timerState,
+    onStart: handleStartTimer,
+    onStop: handleStopTimer,
+    onCancel: handleCancelTimer,
+    onPause: handlePauseTimer,
+    onResume: handleResumeTimer,
+  };
+
+  // ==================== 专注视图（全屏纯计时） ====================
+  if (focusMode) {
+    return (
+      <div className="fixed inset-0 z-[60] flex min-h-screen flex-col overflow-y-auto bg-paper">
+        <div className="pointer-events-none absolute inset-0 overflow-hidden">
+          <div className="absolute -left-32 -top-32 h-96 w-96 rounded-full bg-brand-200/30 blur-3xl" />
+          <div className="absolute -bottom-32 -right-32 h-96 w-96 rounded-full bg-amber-200/30 blur-3xl" />
+        </div>
+
+        <div className="relative z-10 flex items-center justify-between px-4 py-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <LogoMarkSmall />
+            <span className="truncate text-sm font-semibold text-ink-800">{room.name}</span>
+            <RoomTypeBadge room={room} className="hidden sm:inline-flex" />
           </div>
           <div className="flex items-center gap-2">
+            <WhiteNoise />
+            <Button variant="secondary" size="sm" onClick={() => setFocusMode(false)}>
+              <Icon name="minimize" className="h-4 w-4" />
+              <span className="hidden sm:inline">退出专注视图</span>
+              <kbd className="ml-1 hidden rounded border border-ink-200 bg-cream px-1.5 py-0.5 font-sans text-[10px] text-ink-400 md:inline">Esc</kbd>
+            </Button>
+          </div>
+        </div>
+
+        <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-4 pb-10 pt-4">
+          <p className="mb-6 flex items-center gap-2 text-xs text-ink-400">
+            <span className={cx('h-1.5 w-1.5 rounded-full', connected ? 'bg-brand-500' : 'bg-amber-400')} />
+            {connected ? '同屋的小伙伴也在各自专注' : '连接断开，正在重连...'}
+            <span className="text-ink-200">·</span>
+            房间里还有 {Math.max(0, members.length - 1)} 人
+          </p>
+          <div className="w-full max-w-md animate-slide-up">
+            <Timer {...timerProps} large />
+          </div>
+          <p className="mt-7 text-xs text-ink-300">按 Esc 或点击右上角可返回房间</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen pb-10">
+      {/* 顶部导航 */}
+      <nav className="sticky top-0 z-30 border-b border-ink-200/60 bg-paper/85 backdrop-blur-xl">
+        <div className="mx-auto flex h-16 max-w-[1400px] items-center justify-between gap-3 px-4">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
+              type="button"
+              onClick={handleLeave}
+              className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl border border-ink-200 bg-white text-ink-500 transition hover:bg-ink-50 hover:text-ink-800"
+              title="离开房间"
+              aria-label="离开房间"
+            >
+              <Icon name="arrowLeft" className="h-[18px] w-[18px]" />
+            </button>
+            <span className={cx(
+              'hidden h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl sm:flex',
+              room.has_password ? 'bg-amber-50 text-amber-700' : room.is_private ? 'bg-violet-50 text-violet-700' : 'bg-brand-50 text-brand-700'
+            )}>
+              <Icon name={room.has_password ? 'key' : room.is_private ? 'lock' : 'bookOpen'} className="h-[18px] w-[18px]" />
+            </span>
+            <h1 className="truncate text-[15px] font-bold tracking-tight text-ink-900 sm:text-base max-w-[120px] sm:max-w-[220px]">{room.name}</h1>
+            <RoomTypeBadge room={room} className="hidden flex-shrink-0 md:inline-flex" />
+            {!connected && (
+              <Badge tone="rose" className="flex-shrink-0 animate-pulse">
+                <Icon name="wifiOff" className="h-3 w-3" />
+                重连中
+              </Badge>
+            )}
+          </div>
+
+          <div className="flex flex-shrink-0 items-center gap-1.5">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setFocusMode(true)}
+              className="px-2.5"
+              title="进入专注视图：隐藏侧栏，只留下计时器（Esc 退出）"
+            >
+              <Icon name="maximize" className="h-4 w-4" />
+              <span className="hidden md:inline">专注视图</span>
+            </Button>
+            <button
+              type="button"
               onClick={handleToggleDnd}
-              className={`px-3 py-1.5 text-sm rounded-lg transition ${
-                dnd ? 'bg-amber-100 text-amber-700 font-medium' : 'text-gray-500 hover:text-primary-600'
-              }`}
+              className={cx(
+                'inline-flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition',
+                dnd
+                  ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                  : 'border-ink-200 bg-white text-ink-600 hover:bg-ink-50'
+              )}
               title="勿扰模式只对你生效：开启后聊天区收起且不弹提醒，消息仍会保留，点击即可查看"
             >
-              {dnd ? `🔕 勿扰中${!dndExpanded && dndUnread > 0 ? ` (${dndUnread})` : ''}` : '🔔 勿扰'}
+              <Icon name={dnd ? 'bellOff' : 'bell'} className="h-4 w-4" />
+              <span className="hidden lg:inline">
+                {dnd ? '勿扰中' : '勿扰'}
+              </span>
+              {dnd && !dndExpanded && dndUnread > 0 && (
+                <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold leading-none text-white">
+                  {dndUnread > 99 ? '99+' : dndUnread}
+                </span>
+              )}
             </button>
             <WhiteNoise />
-            <button onClick={handleGoHome} className="px-3 py-1.5 text-sm text-gray-500 hover:text-primary-600 rounded-lg transition">🏠 主页</button>
+            <span className="mx-0.5 hidden h-5 w-px bg-ink-200 sm:block" />
+            <button
+              type="button"
+              onClick={handleGoHome}
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-ink-500 transition hover:border-ink-200 hover:bg-white"
+              title="返回个人主页"
+              aria-label="返回个人主页"
+            >
+              <Icon name="home" className="h-[18px] w-[18px]" />
+            </button>
             {isCreator && (
-              <button onClick={handleDeleteRoom} className="px-3 py-1.5 text-sm text-red-500 hover:bg-red-50 rounded-lg transition">🗑 删除</button>
+              <button
+                type="button"
+                onClick={handleDeleteRoom}
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-rose-400 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                title="删除房间"
+                aria-label="删除房间"
+              >
+                <Icon name="trash" className="h-[18px] w-[18px]" />
+              </button>
             )}
           </div>
         </div>
       </nav>
 
+      {/* 顶部提示条（socket 错误 / 计时阶段提示） */}
       {error && (
-        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-40 mt-2">
-          <div className={`px-4 py-2 rounded-lg text-sm font-medium shadow-lg ${
-            error.includes('重连') || error.includes('断开') ? 'bg-red-500 text-white' :
-            error.includes('休息') || error.includes('结束') || error.includes('完成') ? 'bg-green-500 text-white' :
-            'bg-amber-500 text-white'
-          }`}>{error}</div>
+        <div className="fixed left-1/2 top-20 z-40 w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 animate-slide-up">
+          <div className={cx('flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-sm font-medium shadow-lift', errorTone)}>
+            <Icon name={errorIcon} className="mt-0.5 h-4 w-4 flex-shrink-0" />
+            <span className="flex-1 leading-snug">{error}</span>
+          </div>
         </div>
       )}
 
       {/* 离开确认弹窗 */}
-      {showLeaveConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm" onClick={handleCancelLeave}>
-          <div className="bg-white rounded-2xl shadow-xl p-6 w-full max-w-sm mx-4" onClick={(e) => e.stopPropagation()}>
-            <div className="text-center mb-4">
-              <div className="text-5xl mb-3">🚪</div>
-              <h3 className="text-lg font-semibold text-gray-800">离开房间</h3>
-              <p className="text-sm text-gray-500 mt-2">
-                确定要离开 <span className="font-medium text-gray-700">"{room.name}"</span> 吗？
-              </p>
-              <p className="text-xs text-gray-400 mt-1">离开后你正在进行的个人计时会自动结束并结算专注时长</p>
-              {isCreator && members.length > 1 && (
-                <p className="text-xs text-amber-600 bg-amber-50 rounded-lg px-3 py-2 mt-3">
-                  ⚠️ 你是房主，离开后房主将自动转让给最早加入的成员
-                </p>
-              )}
-            </div>
-            <div className="flex gap-3">
-              <button onClick={handleCancelLeave}
-                className="flex-1 py-2.5 border border-gray-300 rounded-lg text-gray-600 hover:bg-gray-50 transition">
-                留下
-              </button>
-              <button onClick={handleConfirmLeave}
-                className="flex-1 py-2.5 bg-red-500 text-white rounded-lg font-medium hover:bg-red-600 transition">
-                离开
-              </button>
-            </div>
+      <Modal
+        open={showLeaveConfirm}
+        onClose={handleCancelLeave}
+        title="离开房间"
+        maxWidth="max-w-sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={handleCancelLeave}>留下</Button>
+            <Button variant="danger" onClick={handleConfirmLeave}>离开</Button>
+          </>
+        }
+      >
+        <div className="flex items-start gap-3">
+          <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
+            <Icon name="logOut" className="h-5 w-5" />
+          </span>
+          <div>
+            <p className="text-sm leading-relaxed text-ink-600">
+              确定要离开 <span className="font-semibold text-ink-900">「{room.name}」</span> 吗？
+            </p>
+            <p className="mt-1.5 text-xs leading-relaxed text-ink-400">
+              离开后你正在进行的个人计时会自动结束并结算专注时长。
+            </p>
           </div>
         </div>
-      )}
+        {isCreator && members.length > 1 && (
+          <div className="mt-4 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-800">
+            <Icon name="info" className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" />
+            你是房主，离开后房主将自动转让给最早加入的成员。
+          </div>
+        )}
+      </Modal>
 
-      <main className="max-w-7xl mx-auto px-4 py-6">
-        <div className="grid gap-6 lg:grid-cols-4">
-          <div className="lg:col-span-1 space-y-4">
-            <Timer
-              timerState={timerState}
-              onStart={handleStartTimer}
-              onStop={handleStopTimer}
-              onCancel={handleCancelTimer}
-              onPause={handlePauseTimer}
-              onResume={handleResumeTimer}
-            />
+      {/* 删除房间确认弹窗 */}
+      <ConfirmDialog
+        open={showDeleteConfirm}
+        title="删除房间"
+        description={`确定要删除「${room.name}」吗？房间内的成员会被移出，个人专注记录会保留，此操作不可撤销。`}
+        confirmText="确认删除"
+        loading={deleting}
+        onConfirm={confirmDeleteRoom}
+        onCancel={() => { if (!deleting) setShowDeleteConfirm(false); }}
+      />
+
+      <main className="mx-auto max-w-[1400px] px-4 py-5 sm:py-6">
+        <div className="grid gap-5 lg:grid-cols-12">
+          {/* 左列：计时器 + 成员 */}
+          <div className="space-y-5 lg:col-span-3">
+            <Timer {...timerProps} />
             <MemberList members={members} />
           </div>
-          <div className="lg:col-span-2 h-[calc(100vh-10rem)]">
-            <ChatBox
-              messages={messages}
-              onSend={handleSendMessage}
-              dnd={dnd}
-              dndExpanded={dndExpanded}
-              unreadCount={dndUnread}
-              onExpandDnd={handleExpandDnd}
-              onCollapseDnd={handleCollapseDnd}
-            />
+
+          {/* 中列：聊天 */}
+          <div className="lg:col-span-6">
+            <div className="h-[62vh] min-h-[420px] lg:h-[calc(100vh-7.5rem)] lg:min-h-[520px]">
+              <ChatBox
+                messages={messages}
+                onSend={handleSendMessage}
+                dnd={dnd}
+                dndExpanded={dndExpanded}
+                unreadCount={dndUnread}
+                onExpandDnd={handleExpandDnd}
+                onCollapseDnd={handleCollapseDnd}
+              />
+            </div>
           </div>
-          <div className="lg:col-span-1 space-y-4">
+
+          {/* 右列：排行榜 + 房间信息 */}
+          <div className="space-y-5 lg:col-span-3">
             <Leaderboard leaderboard={leaderboard} />
-            <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-              <h3 className="text-sm font-medium text-gray-500 mb-3">ℹ️ 房间信息</h3>
-              <div className="space-y-2 text-sm text-gray-600">
-                <div className="flex justify-between"><span>创建者</span><span className="font-medium text-gray-800">{room.creator_nickname}</span></div>
-                <div className="flex justify-between"><span>人数</span><span>{members.length}/8</span></div>
-                <div className="flex justify-between"><span>类型</span><span>{room.has_password ? '🔐 密码保护' : room.is_private ? '🔒 私密' : '🌐 公开'}</span></div>
+
+            <div className="surface p-5">
+              <h3 className="mb-4 flex items-center gap-2 text-sm font-semibold text-ink-700">
+                <Icon name="info" className="h-4 w-4 text-brand-700" />
+                房间信息
+              </h3>
+              <div className="space-y-3 text-sm">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-ink-400">创建者</span>
+                  <span className="flex min-w-0 items-center gap-2 font-medium text-ink-800">
+                    <Avatar nickname={room.creator_nickname} size="xs" className="ring-0" />
+                    <span className="truncate">{room.creator_nickname}</span>
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-ink-400">房间人数</span>
+                  <span className="font-medium text-ink-800 tabular-nums">{members.length} / 8</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-ink-400">房间类型</span>
+                  <RoomTypeBadge room={room} />
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-ink-400">计时方式</span>
+                  <span className="font-medium text-ink-800">各自独立</span>
+                </div>
+              </div>
+              <div className="mt-4 rounded-xl bg-cream/70 px-3.5 py-3 text-xs leading-relaxed text-ink-400">
+                这里不是统一作息的教室：每个人按自己的节奏开始、暂停和结束，互不影响。
               </div>
             </div>
           </div>
         </div>
       </main>
     </div>
+  );
+}
+
+function LogoMarkSmall() {
+  return (
+    <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-xl bg-brand-800 text-cream">
+      <Icon name="bookOpen" className="h-4 w-4" />
+    </span>
   );
 }

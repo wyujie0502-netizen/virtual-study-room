@@ -414,6 +414,48 @@ class WhiteNoisePlayer {
   }
 }
 
+// ==================== 计时结束提示音 ====================
+// 使用 Web Audio 合成柔和的提示音，无需外部音频文件。
+// 注意：浏览器自动播放策略要求 AudioContext 在用户手势之后创建/恢复，
+// 本函数在计时开始后（用户已点击开始）的计时结束事件里调用，通常可正常发声。
+let chimeCtx = null;
+
+function playChime(type = 'focusDone') {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!chimeCtx) chimeCtx = new AudioCtx();
+    if (chimeCtx.state === 'suspended') chimeCtx.resume();
+
+    const now = chimeCtx.currentTime;
+    // 专注结束：上行四音；休息结束：下行三音
+    const notes = type === 'focusDone'
+      ? [523.25, 659.25, 783.99, 1046.5]
+      : [783.99, 659.25, 523.25];
+
+    const master = chimeCtx.createGain();
+    master.gain.value = 0.16;
+    master.connect(chimeCtx.destination);
+
+    notes.forEach((freq, i) => {
+      const t = now + i * 0.16;
+      const osc = chimeCtx.createOscillator();
+      const gain = chimeCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0, t);
+      gain.gain.linearRampToValueAtTime(0.8, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+      osc.connect(gain);
+      gain.connect(master);
+      osc.start(t);
+      osc.stop(t + 1);
+    });
+  } catch (e) {
+    // 静默失败：没有音频设备或浏览器限制时不影响计时
+  }
+}
+
 const whiteNoisePlayer = new WhiteNoisePlayer();
 
-export { whiteNoisePlayer, SOUND_CONFIG };
+export { whiteNoisePlayer, SOUND_CONFIG, playChime };

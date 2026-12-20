@@ -1,5 +1,5 @@
 // ==================== 虚拟自习室 Service Worker ====================
-const CACHE_NAME = 'studyroom-v2';
+const CACHE_NAME = 'studyroom-v3';
 const STATIC_ASSETS = [
   '/',
   '/manifest.json',
