@@ -4,6 +4,8 @@
 
 React 18 + Express + Socket.IO + SQLite 全栈项目，从数据库设计、JWT 鉴权、实时通信、计时状态机、好友与邀请系统、三层学习计划，到移动端布局重构、UI 设计系统、自动化测试与 Render 部署配置完整实现。
 
+> 给下一个接手 Agent：先读 [`HANDOFF.md`](HANDOFF.md)，里面有项目约束、当前状态、验证口径、已知边界与下一步优先级。
+
 ![技术栈](https://img.shields.io/badge/React_18-Vite_6-2F725D?style=flat-square)
 ![后端](https://img.shields.io/badge/Express_4-Socket.IO_4-2F725D?style=flat-square)
 ![数据库](https://img.shields.io/badge/SQLite-@libsql/client-2F725D?style=flat-square)
