@@ -355,6 +355,264 @@ async function main() {
     const badBackupName = await api('/api/admin/backups/studyroom.db', { token: t1 });
     check(badBackupName.status === 404, '非备份命名的文件名被拒绝（404）');
 
+    console.log('\n[11] 好友全套：好友码 / 精确搜索 / 申请 / 拉黑 / 私聊');
+    const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+    const addDays = (d, n) => new Date(new Date(`${d}T00:00:00Z`).getTime() + n * 86400000).toISOString().slice(0, 10);
+    const tomorrow = addDays(today, 1);
+
+    const reg3 = await api('/api/auth/register', { method: 'POST', body: { nickname: `u3_${suffix}`, password: 'pass1234', inviteCode } });
+    const reg4 = await api('/api/auth/register', { method: 'POST', body: { nickname: `u4_${suffix}`, password: 'pass1234', inviteCode } });
+    const u3 = reg3.data.user; const t3 = reg3.data.token;
+    const u4 = reg4.data.user; const t4 = reg4.data.token;
+    check(reg3.status === 201 && reg4.status === 201 && /^[A-Z0-9]{6}$/.test(u1.friend_code || ''), '注册接口返回 6 位好友码');
+
+    const me1 = await api('/api/auth/me', { token: t1 });
+    check(me1.data.user.friend_code === u1.friend_code, '登录态 /auth/me 返回 friend_code');
+    const fr0 = await api('/api/friends', { token: t1 });
+    check(fr0.status === 200 && fr0.data.myCode === u1.friend_code && Array.isArray(fr0.data.friends) && Array.isArray(fr0.data.incomingRequests) && Array.isArray(fr0.data.blocked), 'GET /friends 返回好友码与好友/申请/黑名单结构');
+
+    const searchByCode = await api(`/api/friends/search?q=${u2.friend_code}`, { token: t1 });
+    check(searchByCode.status === 200 && searchByCode.data.user?.id === u2.id && searchByCode.data.relation === 'none', '按好友码精确搜索到用户');
+    const searchByNickname = await api(`/api/friends/search?q=${encodeURIComponent(u2.nickname)}`, { token: t1 });
+    check(searchByNickname.status === 200 && searchByNickname.data.user?.id === u2.id, '按完整昵称精确搜索到用户');
+    const searchPartial = await api(`/api/friends/search?q=${encodeURIComponent(u2.nickname.slice(0, 4))}`, { token: t1 });
+    check(searchPartial.status === 200 && searchPartial.data.user === null, '昵称只支持完整精确匹配（模糊片段搜不到）');
+
+    const req12 = await api('/api/friends/requests', { method: 'POST', token: t1, body: { userId: u2.id, message: '一起复习' } });
+    check(req12.status === 201 && req12.data.request?.id, 'u1 向 u2 发送好友申请（带备注）');
+    const searchPendingOut = await api(`/api/friends/search?q=${u2.friend_code}`, { token: t1 });
+    check(searchPendingOut.data.relation === 'pending_out', '搜索接口反映 pending_out 关系');
+    const fr2Pending = await api('/api/friends', { token: t2 });
+    check(fr2Pending.data.incomingRequests.some((r) => r.from.id === u1.id && r.message === '一起复习'), 'u2 收到 u1 的好友申请与备注');
+    const fr1Out = await api('/api/friends', { token: t1 });
+    check(fr1Out.data.outgoingRequests.some((r) => r.to.id === u2.id), 'u1 的发出申请列表包含 u2');
+    const accept12 = await api(`/api/friends/requests/${req12.data.request.id}/accept`, { method: 'POST', token: t2 });
+    check(accept12.status === 200 && accept12.data.success === true, 'u2 同意好友申请');
+    const fr1AfterAccept = await api('/api/friends', { token: t1 });
+    const fr2AfterAccept = await api('/api/friends', { token: t2 });
+    check(fr1AfterAccept.data.friends.some((f) => f.userId === u2.id) && fr2AfterAccept.data.friends.some((f) => f.userId === u1.id), '双方好友列表互相出现');
+
+    const delFriend = await api(`/api/friends/${u2.id}`, { method: 'DELETE', token: t1 });
+    const fr1AfterDel = await api('/api/friends', { token: t1 });
+    check(delFriend.status === 200 && !fr1AfterDel.data.friends.some((f) => f.userId === u2.id), '删除好友后好友列表移除对方');
+
+    const req21 = await api('/api/friends/requests', { method: 'POST', token: t2, body: { userId: u1.id } });
+    const reject21 = await api(`/api/friends/requests/${req21.data.request.id}/reject`, { method: 'POST', token: t1 });
+    check(req21.status === 201 && reject21.status === 200, '拒绝好友申请成功');
+    const req21Retry = await api('/api/friends/requests', { method: 'POST', token: t2, body: { userId: u1.id, message: '再试一次' } });
+    const withdraw21 = await api(`/api/friends/requests/${req21Retry.data.request?.id}`, { method: 'DELETE', token: t2 });
+    const fr2AfterWithdraw = await api('/api/friends', { token: t2 });
+    check(req21Retry.status === 201 && withdraw21.status === 200 && fr2AfterWithdraw.data.outgoingRequests.length === 0, '被拒绝后可重新申请，也可撤回申请');
+
+    // 与 u3：接受、拉黑、解除拉黑、双向申请自动通过
+    const req13 = await api('/api/friends/requests', { method: 'POST', token: t1, body: { userId: u3.id } });
+    const accept13 = await api(`/api/friends/requests/${req13.data.request.id}/accept`, { method: 'POST', token: t3 });
+    check(accept13.status === 200, 'u1 与 u3 成为好友');
+    const block13 = await api(`/api/friends/block/${u3.id}`, { method: 'POST', token: t1 });
+    const fr1AfterBlock = await api('/api/friends', { token: t1 });
+    const searchBlocked = await api(`/api/friends/search?q=${u3.friend_code}`, { token: t1 });
+    const searchBlockedBy = await api(`/api/friends/search?q=${u1.friend_code}`, { token: t3 });
+    const reqBlocked = await api('/api/friends/requests', { method: 'POST', token: t3, body: { userId: u1.id } });
+    check(block13.status === 200 && !fr1AfterBlock.data.friends.some((f) => f.userId === u3.id) && fr1AfterBlock.data.blocked.some((b) => b.userId === u3.id), '拉黑同时解除好友并出现在黑名单');
+    check(searchBlocked.data.relation === 'blocked_by_me' && searchBlockedBy.data.relation === 'blocked' && reqBlocked.status === 403, '拉黑后双方关系与申请均被限制');
+    const unblock13 = await api(`/api/friends/block/${u3.id}`, { method: 'DELETE', token: t1 });
+    const searchAfterUnblock = await api(`/api/friends/search?q=${u3.friend_code}`, { token: t1 });
+    check(unblock13.status === 200 && searchAfterUnblock.data.relation === 'none', '解除拉黑后可重新申请');
+    const req31 = await api('/api/friends/requests', { method: 'POST', token: t3, body: { userId: u1.id } });
+    const autoAccept = await api('/api/friends/requests', { method: 'POST', token: t1, body: { userId: u3.id } });
+    check(req31.status === 201 && autoAccept.status === 200 && autoAccept.data.autoAccepted === true, '双方互相发申请时自动成为好友');
+    // u3 与 u4 成为好友，供后续邀请测试使用
+    const req34 = await api('/api/friends/requests', { method: 'POST', token: t3, body: { userId: u4.id } });
+    const accept34 = await api(`/api/friends/requests/${req34.data.request.id}/accept`, { method: 'POST', token: t4 });
+    check(req34.status === 201 && accept34.status === 200, 'u3 与 u4 成为好友');
+
+    // 1v1 私聊
+    const chatNonFriend = await api(`/api/friends/chats/${u4.id}/messages`, { method: 'POST', token: t1, body: { content: '不该成功' } });
+    check(chatNonFriend.status === 403, '非好友不能发私聊（403）');
+    const sendPm = await api(`/api/friends/chats/${u3.id}/messages`, { method: 'POST', token: t1, body: { content: '私聊你好' } });
+    check(sendPm.status === 201 && sendPm.data.message?.fromMe === true, '好友之间可发送 1v1 私聊');
+    const fr3Unread = await api('/api/friends', { token: t3 });
+    check(fr3Unread.data.friends.find((f) => f.userId === u1.id)?.unreadCount === 1, '接收方好友列表显示 1 条未读私聊');
+    const chatHistory = await api(`/api/friends/chats/${u1.id}/messages`, { token: t3 });
+    const lastMsg = chatHistory.data.messages?.[chatHistory.data.messages.length - 1];
+    check(chatHistory.status === 200 && lastMsg?.content === '私聊你好' && lastMsg?.fromMe === false, '拉取私聊记录并区分 fromMe');
+    const fr3AfterRead = await api('/api/friends', { token: t3 });
+    check(fr3AfterRead.data.friends.find((f) => f.userId === u1.id)?.unreadCount === 0, '拉取记录后未读清零');
+
+    console.log('\n[12] 房间码 / 房主免密邀请链接 / 定向邀请权限');
+    const pubARes = await api('/api/rooms', { method: 'POST', token: t1, body: { name: 'v5公开邀请测试房', is_private: false } });
+    const roomA = pubARes.data.room;
+    check(pubARes.status === 201 && /^[A-Z0-9]{6}$/.test(roomA.room_code || '') && typeof roomA.invite_token === 'string' && roomA.invite_token.length > 8, '创建房间生成 6 位房间码与房主邀请令牌');
+    const roomAAsU2 = await api(`/api/rooms/${roomA.id}`, { token: t2 });
+    check(roomAAsU2.status === 200 && !('invite_token' in roomAAsU2.data.room), '非房主查看房间不泄露 invite_token');
+    const noPwdCreate = await api('/api/rooms', { method: 'POST', token: t1, body: { name: '缺少密码的密码房', is_private: true } });
+    check(noPwdCreate.status === 400, '密码房未设置密码时被拒绝（只保留公开房/密码房两种）');
+
+    const codeLookup = await api(`/api/rooms/code/${roomA.room_code}`, { token: t2 });
+    check(codeLookup.status === 200 && codeLookup.data.room.id === roomA.id && !('invite_token' in codeLookup.data.room), '通过 6 位房间码可查到房间');
+    const resetCodeDenied = await api(`/api/rooms/${roomA.id}/room-code/reset`, { method: 'POST', token: t2 });
+    check(resetCodeDenied.status === 403, '非房主不能重置房间码（403）');
+    const resetCode = await api(`/api/rooms/${roomA.id}/room-code/reset`, { method: 'POST', token: t1 });
+    const oldCodeLookup = await api(`/api/rooms/code/${roomA.room_code}`, { token: t2 });
+    const newCodeLookup = await api(`/api/rooms/code/${resetCode.data.room_code}`, { token: t2 });
+    check(resetCode.status === 200 && resetCode.data.room_code !== roomA.room_code && oldCodeLookup.status === 404 && newCodeLookup.status === 200, '房主重置房间码后旧码失效、新码可用');
+    roomA.room_code = resetCode.data.room_code;
+
+    const resetLinkDenied = await api(`/api/rooms/${roomA.id}/invite-link/reset`, { method: 'POST', token: t2 });
+    check(resetLinkDenied.status === 403, '非房主不能重置邀请链接（403）');
+    const resetLink = await api(`/api/rooms/${roomA.id}/invite-link/reset`, { method: 'POST', token: t1 });
+    const oldLinkGet = await api(`/api/rooms/invite/${roomA.invite_token}`, { token: t2 });
+    const newLinkGet = await api(`/api/rooms/invite/${resetLink.data.invite_token}`, { token: t2 });
+    check(resetLink.status === 200 && resetLink.data.invite_token !== roomA.invite_token && oldLinkGet.status === 404 && newLinkGet.status === 200, '重置房主邀请链接后旧链接失效、新链接可用');
+    roomA.invite_token = resetLink.data.invite_token;
+    const joinByOwnerLink = await api(`/api/rooms/invite/${roomA.invite_token}/join`, { method: 'POST', token: t2 });
+    check(joinByOwnerLink.status === 200 && joinByOwnerLink.data.joined === true && joinByOwnerLink.data.room.id === roomA.id, '房主邀请链接可免密加入房间');
+
+    // 公开房定向邀请：房主/成员均可发，且免密
+    const invite13 = await api(`/api/rooms/${roomA.id}/invites`, { method: 'POST', token: t1, body: { inviteeId: u3.id, message: '来公开房' } });
+    const invite13Dup = await api(`/api/rooms/${roomA.id}/invites`, { method: 'POST', token: t1, body: { inviteeId: u3.id } });
+    check(invite13.status === 201 && invite13.data.invite?.requiresPassword === false && invite13Dup.status === 409, '公开房邀请免密，重复邀请返回 409');
+    const inviteByNonFriend = await api(`/api/rooms/${roomA.id}/invites`, { method: 'POST', token: t2, body: { inviteeId: u4.id } });
+    check(inviteByNonFriend.status === 403, '只能向好友发定向邀请（非好友 403）');
+    const wrongInviteeAccept = await api(`/api/invites/${invite13.data.invite.id}/accept`, { method: 'POST', token: t4, body: {} });
+    check(wrongInviteeAccept.status === 403, '非被邀请人不能处理邀请（403）');
+    const invitesForU3 = await api('/api/invites', { token: t3 });
+    check(invitesForU3.data.invites.some((i) => i.id === invite13.data.invite.id && i.status === 'pending'), '被邀请人收到 pending 邀请');
+    const accept13Invite = await api(`/api/invites/${invite13.data.invite.id}/accept`, { method: 'POST', token: t3, body: {} });
+    check(accept13Invite.status === 200 && accept13Invite.data.room.id === roomA.id, '接受公开房免密邀请并加入');
+    const invite34 = await api(`/api/rooms/${roomA.id}/invites`, { method: 'POST', token: t3, body: { inviteeId: u4.id, message: '普通成员邀请' } });
+    const accept34Invite = await api(`/api/invites/${invite34.data.invite.id}/accept`, { method: 'POST', token: t4, body: {} });
+    check(invite34.status === 201 && invite34.data.invite?.requiresPassword === false && accept34Invite.status === 200, '公开房普通成员发出的邀请同样免密');
+
+    // 密码房定向邀请：房主邀请免密；非房主邀请需要输入房间密码
+    const pwdRoomRes = await api('/api/rooms', { method: 'POST', token: t1, body: { name: 'v5密码邀请测试房', is_private: true, password: 'secret123' } });
+    const roomB = pwdRoomRes.data.room;
+    check(pwdRoomRes.status === 201 && roomB.has_password === 1 && !('password_hash' in roomB), '创建密码房成功且不泄露密码哈希');
+    const invOwnerB = await api(`/api/rooms/${roomB.id}/invites`, { method: 'POST', token: t1, body: { inviteeId: u3.id } });
+    check(invOwnerB.status === 201 && invOwnerB.data.invite?.requiresPassword === false, '密码房房主发出的定向邀请免密');
+    const accOwnerB = await api(`/api/invites/${invOwnerB.data.invite.id}/accept`, { method: 'POST', token: t3, body: {} });
+    check(accOwnerB.status === 200, '被邀请人免密接受密码房房主邀请');
+    const invMemberB = await api(`/api/rooms/${roomB.id}/invites`, { method: 'POST', token: t3, body: { inviteeId: u4.id } });
+    check(invMemberB.status === 201 && invMemberB.data.invite?.requiresPassword === true, '密码房非房主发出的邀请标记为需要密码');
+    const accMemberNoPwd = await api(`/api/invites/${invMemberB.data.invite.id}/accept`, { method: 'POST', token: t4, body: {} });
+    const accMemberWrongPwd = await api(`/api/invites/${invMemberB.data.invite.id}/accept`, { method: 'POST', token: t4, body: { password: 'wrong' } });
+    const accMemberOkPwd = await api(`/api/invites/${invMemberB.data.invite.id}/accept`, { method: 'POST', token: t4, body: { password: 'secret123' } });
+    check(accMemberNoPwd.status === 403 && accMemberWrongPwd.status === 403 && accMemberOkPwd.status === 200 && accMemberOkPwd.data.room.id === roomB.id, '密码房非房主邀请需输入正确房间密码才能加入');
+    const declInvite = await api(`/api/rooms/${roomB.id}/invites`, { method: 'POST', token: t3, body: { inviteeId: u4.id } });
+    // u4 已在房间，不能再邀请
+    check(declInvite.status === 400, '已被邀请进房的成员不会重复收到邀请（400）');
+
+    console.log('\n[13] 学习计划：三层目标 / 自动进度 / 顺延');
+    const plans0 = await api('/api/plans', { token: t1 });
+    check(plans0.status === 200 && plans0.data.today === today && plans0.data.tomorrow === tomorrow && Array.isArray(plans0.data.longTermGoals) && Array.isArray(plans0.data.stageGoals) && Array.isArray(plans0.data.tasks), 'GET /plans 返回今天/明天与三层列表');
+    const lgRes = await api('/api/plans/goals', { method: 'POST', token: t1, body: { goalType: 'long_term', title: 'v5长期目标', manualProgress: 20, deadline: addDays(today, 100) } });
+    const lgId = lgRes.data.goal?.id;
+    check(lgRes.status === 201 && lgId, '创建长期目标成功');
+    const sgRes = await api('/api/plans/goals', { method: 'POST', token: t1, body: { goalType: 'stage', parentId: lgId, title: 'v5阶段目标', subject: '408', manualProgress: 50, deadline: tomorrow } });
+    const sgId = sgRes.data.goal?.id;
+    const manualStageRes = await api('/api/plans/goals', { method: 'POST', token: t1, body: { goalType: 'stage', title: '独立手动阶段', manualProgress: 70 } });
+    const manualLongRes = await api('/api/plans/goals', { method: 'POST', token: t1, body: { goalType: 'long_term', title: '独立长期手动', manualProgress: 30 } });
+    check(sgRes.status === 201 && manualStageRes.status === 201 && manualLongRes.status === 201, '创建阶段目标与独立目标成功');
+    let planView = (await api('/api/plans', { token: t1 })).data;
+    let sgView = planView.stageGoals.find((g) => g.id === sgId);
+    let lgView = planView.longTermGoals.find((g) => g.id === lgId);
+    check(sgView?.progress === 50 && sgView?.daysLeft === 1 && lgView?.progress === 50 && lgView?.stageCount === 1, '阶段目标无任务时用手动进度，长期目标取关联阶段平均');
+    check(planView.stageGoals.find((g) => g.id === manualStageRes.data.goal.id)?.progress === 70 && planView.longTermGoals.find((g) => g.id === manualLongRes.data.goal.id)?.progress === 30, '独立目标使用手动进度兜底');
+
+    const task1Res = await api('/api/plans/tasks', { method: 'POST', token: t1, body: { title: 'v5任务1', subject: '408', estimatedMinutes: 60, planDate: today, goalId: sgId } });
+    const task2Res = await api('/api/plans/tasks', { method: 'POST', token: t1, body: { title: 'v5任务2', subject: '数学', estimatedMinutes: 30, planDate: tomorrow, goalId: sgId } });
+    const task1 = task1Res.data.task; const task2 = task2Res.data.task;
+    check(task1Res.status === 201 && task2Res.status === 201, '创建今天/明天每日任务成功');
+    planView = (await api('/api/plans', { token: t1 })).data;
+    sgView = planView.stageGoals.find((g) => g.id === sgId);
+    lgView = planView.longTermGoals.find((g) => g.id === lgId);
+    check(sgView?.taskTotal === 2 && sgView?.taskDone === 0 && sgView?.progress === 0 && lgView?.progress === 0, '阶段目标有关联任务后进度改为完成数/总数，长期目标联动');
+    await api(`/api/plans/tasks/${task1.id}`, { method: 'PUT', token: t1, body: { status: 'done' } });
+    planView = (await api('/api/plans', { token: t1 })).data;
+    sgView = planView.stageGoals.find((g) => g.id === sgId);
+    lgView = planView.longTermGoals.find((g) => g.id === lgId);
+    check(sgView?.taskDone === 1 && sgView?.progress === 50 && lgView?.progress === 50, '切换任务完成后阶段目标与长期目标进度自动更新');
+    const task3Res = await api('/api/plans/tasks', { method: 'POST', token: t1, body: { title: 'v5今天待顺延', planDate: today } });
+    const rollover = await api('/api/plans/tasks/rollover', { method: 'POST', token: t1, body: { fromDate: today } });
+    planView = (await api('/api/plans', { token: t1 })).data;
+    const rolledTask = planView.tasks.find((t) => t.id === task3Res.data.task?.id);
+    check(rollover.status === 200 && rollover.data.moved === 1 && rolledTask?.planDate === tomorrow, '一键顺延只把今天未完成任务移到明天');
+    const plansU2 = await api('/api/plans', { token: t2 });
+    check(!plansU2.data.longTermGoals.some((g) => g.id === lgId) && !plansU2.data.tasks.some((t) => t.id === task1?.id), '学习计划仅自己可见（其他用户读不到）');
+    const delGoal = await api(`/api/plans/goals/${manualStageRes.data.goal.id}`, { method: 'DELETE', token: t1 });
+    check(delGoal.status === 200, '删除目标成功');
+
+    console.log('\n[14] Socket：正在做什么 / 任务专注 / 隐私可见性 / 私聊实时');
+    const su1 = await connectSocket(t1);
+    const su3 = await connectSocket(t3);
+    sockets.push(su1, su3);
+    const stateA1P = waitFor(su1, 'room:state');
+    su1.emit('room:join', { roomId: roomA.id });
+    const stateA1 = await stateA1P;
+    const stateA3P = waitFor(su3, 'room:state');
+    su3.emit('room:join', { roomId: roomA.id });
+    const stateA3 = await stateA3P;
+    check(stateA1.room.id === roomA.id && stateA1.room.invite_token === roomA.invite_token, '房主 room:state 携带专属 invite_token');
+    check(!('invite_token' in stateA3.room), '同房非房主 room:state 不泄露 invite_token');
+
+    const focusTaskRes = await api('/api/plans/tasks', { method: 'POST', token: t1, body: { title: 'v5专注任务', subject: '408', estimatedMinutes: 30, planDate: today } });
+    const focusTask = focusTaskRes.data.task;
+    const u1FocusMembersP = waitFor(su3, 'members:update', (list) => {
+      const m = list.find((x) => x.userId === u1.id);
+      return m && m.status === 'focusing' && m.activity === '二叉树真题';
+    });
+    const startActivityP = waitFor(su1, 'timer:started');
+    su1.emit('timer:start', { mode: 'stopwatch', activity: '二叉树真题', activityVisible: true, taskId: focusTask.id });
+    const startedAct = await startActivityP;
+    await u1FocusMembersP;
+    check(startedAct.activity === '二叉树真题' && startedAct.activityVisible === true && startedAct.taskId === focusTask.id && startedAct.taskTitle === 'v5专注任务' && startedAct.taskSubject === '408', 'timer:started 返回 activity / taskId / taskTitle / taskSubject');
+    check(true, '同房成员在 focusing 时能看到具体活动内容');
+
+    const updHiddenP = waitFor(su1, 'timer:activityUpdated', (d) => d.activityVisible === false && d.activity === '408 图论');
+    const actHiddenP = waitFor(su3, 'member:activity', (d) => d.userId === u1.id && d.activityVisible === false && d.activity === null);
+    const membersHiddenP = waitFor(su3, 'members:update', (list) => {
+      const m = list.find((x) => x.userId === u1.id);
+      return m && m.status === 'focusing' && m.activity === null;
+    });
+    su1.emit('timer:activity', { activity: '408 图论', activityVisible: false });
+    await updHiddenP; await actHiddenP; await membersHiddenP;
+    check(true, '专注中可修改正在做什么并切到不可见，其他成员看不到具体内容');
+
+    const updVisibleP = waitFor(su1, 'timer:activityUpdated', (d) => d.activityVisible === true && d.activity === '408 图论' && d.taskId === focusTask.id);
+    const actVisibleP = waitFor(su3, 'member:activity', (d) => d.userId === u1.id && d.activityVisible === true && d.activity === '408 图论');
+    su1.emit('timer:activity', { activity: '408 图论', activityVisible: true, taskId: focusTask.id });
+    await updVisibleP; await actVisibleP;
+    check(true, '切回可见并切换关联任务后实时广播给同房成员');
+
+    const privSocketP = waitFor(su3, 'private:message', (m) => m.content === 'socket 私聊测试' && m.fromMe === false);
+    await api(`/api/friends/chats/${u3.id}/messages`, { method: 'POST', token: t1, body: { content: 'socket 私聊测试' } });
+    const pmEvent = await privSocketP;
+    check(pmEvent.senderId === u1.id && pmEvent.senderNickname === u1.nickname, '1v1 私聊实时 private:message 只推给接收方');
+
+    await sleep(10600);
+    const stopMembersP = waitFor(su3, 'members:update', (list) => {
+      const m = list.find((x) => x.userId === u1.id);
+      return m && m.status !== 'focusing' && !m.activity;
+    });
+    const stopActP = waitFor(su1, 'timer:cancelled');
+    su1.emit('timer:stop');
+    const stopAct = await stopActP;
+    await stopMembersP;
+    check((stopAct.message || '').includes('结束'), 'u1 结束正计时并结算专注记录');
+    const idleErrP = waitFor(su1, 'error', (d) => String(d.message || '').includes('只有专注中'));
+    su1.emit('timer:activity', { activity: '闲着改一下' });
+    await idleErrP;
+    check(true, '非专注态修改正在做什么会被拒绝');
+
+    const plansAfterFocus = (await api('/api/plans', { token: t1 })).data;
+    const focusedTask = plansAfterFocus.tasks.find((t) => t.id === focusTask.id);
+    check(focusedTask && focusedTask.focusedSeconds >= 10, '每日任务累计已专注时长（≥10 秒）');
+    const dashAfterFocus = await api('/api/stats/dashboard', { token: t1 });
+    check(Array.isArray(dashAfterFocus.data.subjectStats) && dashAfterFocus.data.subjectStats.some((s) => s.subject === '408' && s.totalSeconds >= 10 && typeof s.percent === 'number'), 'dashboard 返回本周科目专注占比 subjectStats');
+    const sessionsAfterFocus = await api('/api/stats/sessions', { token: t1 });
+    const focusSession = sessionsAfterFocus.data.sessions.find((s) => s.taskId === focusTask.id);
+    check(Boolean(focusSession) && focusSession.taskTitle === 'v5专注任务' && focusSession.subject === '408' && focusSession.activity === '408 图论', '专注记录写入 taskId / taskTitle / subject / activity');
+
     console.log(`\n===== 测试结果：通过 ${passed} 项，失败 ${failed} 项 =====`);
     if (failed > 0) process.exitCode = 1;
   } catch (err) {

@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: virtual-study-room
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # 首次创建 Blueprint 时自动生成高强度随机密钥；生产环境不满足要求会拒绝启动
+      - key: JWT_SECRET
+        generateValue: true
+      # 注册邀请码：创建服务时在 Render 控制台手动填写（留空表示任何人都能注册）
+      - key: REGISTER_CODE
+        sync: false
+      # Render 在前面有反向代理，开启后限流能拿到真实客户端 IP
+      - key: TRUST_PROXY
+        value: "1"
+      # 免费实例没有持久化磁盘：数据写在容器内，重新部署 / 重启后会重置
+      # 如需数据长期保留：把实例升级到付费套餐，挂载 Persistent Disk 到 /var/data，
+      # 再将下面两行改成 file:/var/data/studyroom.db 与 /var/data/backups
+      - key: LIBSQL_URL
+        value: file:/app/data/studyroom.db
+      - key: BACKUP_DIR
+        value: /app/data/backups

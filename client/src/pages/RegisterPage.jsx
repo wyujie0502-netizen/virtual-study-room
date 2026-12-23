@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { safeRedirect } from '../utils/redirect';
 import api from '../services/api';
 import AuthLayout from '../components/AuthLayout';
 import { Button, Input } from '../components/ui';
@@ -9,6 +10,8 @@ import Icon from '../components/Icon';
 export default function RegisterPage() {
   const { register } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const redirect = new URLSearchParams(location.search).get('redirect');
   const [nickname, setNickname] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -38,7 +41,7 @@ export default function RegisterPage() {
     setLoading(true);
     try {
       await register(nickname.trim(), password, inviteCode.trim());
-      navigate('/lobby');
+      navigate(safeRedirect(redirect, '/lobby'));
     } catch (err) {
       setError(err.response?.data?.error || '注册失败，请重试');
     } finally {
@@ -129,7 +132,7 @@ export default function RegisterPage() {
 
       <p className="mt-7 text-center text-sm text-ink-500">
         已有账户？{' '}
-        <Link to="/login" className="font-semibold text-brand-700 underline-offset-4 hover:underline">
+        <Link to={`/login${redirect ? `?redirect=${encodeURIComponent(redirect)}` : ''}`} className="font-semibold text-brand-700 underline-offset-4 hover:underline">
           直接登录
         </Link>
       </p>

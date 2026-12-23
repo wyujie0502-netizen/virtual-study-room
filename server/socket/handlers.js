@@ -69,6 +69,11 @@ function createIdleTimer(roomId) {
     totalDuration: DEFAULT_FOCUS,
     remaining: DEFAULT_FOCUS,
     elapsed: 0,
+    activity: '',             // 正在做什么（仅专注态对同房成员可见）
+    activityVisible: true,    // 是否对同房成员展示具体内容
+    taskId: null,             // 关联的每日任务（可空）
+    taskTitle: null,
+    taskSubject: null,
     intervalId: null,
   };
 }
@@ -96,6 +101,11 @@ function buildTimerSnapshot(timer) {
     phase: timer.phase,
     pausedPhase: timer.pausedPhase || null,
     pausedReason: timer.pausedReason || null,
+    activity: timer.activity || '',
+    activityVisible: timer.activityVisible !== false,
+    taskId: timer.taskId || null,
+    taskTitle: timer.taskTitle || null,
+    taskSubject: timer.taskSubject || null,
   };
   if (timer.mode === TIMER_MODE.STOPWATCH) {
     snap.elapsed = timer.elapsed || 0;
@@ -133,7 +143,7 @@ function emitToRoom(io, roomId, event, data) {
 
 // ==================== 专注会话（focus_sessions 结算） ====================
 
-function startFocusSession(userId, roomId) {
+function startFocusSession(userId, roomId, timer = null) {
   if (!activeFocusSessions.has(userId)) {
     const now = new Date().toISOString();
     activeFocusSessions.set(userId, {
@@ -142,7 +152,17 @@ function startFocusSession(userId, roomId) {
       startedAt: now,
       lastTickAt: now,
       accumulated: 0,
+      taskId: timer?.taskId || null,
+      taskTitle: timer?.taskTitle || null,
+      subject: timer?.taskSubject || null,
+      activity: timer?.activity || null,
     });
+  } else if (timer) {
+    const session = activeFocusSessions.get(userId);
+    session.taskId = timer.taskId || session.taskId || null;
+    session.taskTitle = timer.taskTitle || session.taskTitle || null;
+    session.subject = timer.taskSubject || session.subject || null;
+    session.activity = timer.activity || session.activity || null;
   }
 }
 
@@ -163,7 +183,7 @@ function resumeFocusSession(userId) {
   if (session) session.lastTickAt = new Date().toISOString();
 }
 
-async function endFocusSession(userId) {
+async function endFocusSession(userId, timer = null) {
   const session = activeFocusSessions.get(userId);
   if (!session) return;
 
@@ -179,7 +199,11 @@ async function endFocusSession(userId) {
       session.roomId,
       session.startedAt,
       now.toISOString(),
-      totalSeconds
+      totalSeconds,
+      timer?.taskId ?? session.taskId ?? null,
+      timer?.taskTitle ?? session.taskTitle ?? null,
+      timer?.taskSubject ?? session.subject ?? null,
+      (timer?.activity ?? session.activity ?? '').trim() || null
     );
   }
 
@@ -190,12 +214,19 @@ async function endFocusSession(userId) {
 
 async function getMembersForRoom(roomId) {
   const members = await stmts.findRoomMembers(roomId);
-  return members.map((m) => ({
-    userId: m.user_id,
-    nickname: m.nickname,
-    status: m.status,
-    isOnline: isInRoomOnline(m.user_id, roomId),
-  }));
+  return members.map((m) => {
+    const timer = userTimers.get(m.user_id);
+    const focusingHere = m.status === 'focusing' && timer && timer.roomId === roomId && timer.phase === 'focusing';
+    const visible = focusingHere && timer.activityVisible !== false;
+    return {
+      userId: m.user_id,
+      nickname: m.nickname,
+      status: m.status,
+      isOnline: isInRoomOnline(m.user_id, roomId),
+      activity: visible && timer.activity ? timer.activity : null,
+      activityVisible: timer ? timer.activityVisible !== false : true,
+    };
+  });
 }
 
 async function getLeaderboardData(roomId) {
@@ -226,6 +257,8 @@ async function updateUserStatus(io, userId, roomId, status) {
     isOnline: status !== 'offline',
   });
   broadcastToRoom(io, roomId, 'members:update', await getMembersForRoom(roomId));
+  // 通知好友列表刷新在线/专注状态（只发失效信号，不携带任何隐私数据）
+  io.emit('social:refresh', { reason: 'presence' });
 }
 
 // ==================== 个人计时器：Tick 函数 ====================
@@ -260,7 +293,7 @@ function runPomodoroTick(io, userId, roomId, timer) {
 
     // 专注阶段结束 → 进入个人休息阶段
     clearTimerInterval(timer);
-    await endFocusSession(userId);
+    await endFocusSession(userId, timer);
     timer.phase = 'resting';
     timer.pausedPhase = null;
     timer.pausedReason = null;
@@ -333,7 +366,7 @@ function runCountdownTick(io, userId, roomId, timer) {
     }
 
     clearTimerInterval(timer);
-    await endFocusSession(userId);
+    await endFocusSession(userId, timer);
     timer.phase = 'idle';
     timer.pausedPhase = null;
     timer.pausedReason = null;
@@ -374,7 +407,7 @@ function resumeOfflinePausedTimer(io, userId, roomId, timer) {
   timer.pausedReason = null;
 
   if (resumePhase === 'focusing') {
-    if (!activeFocusSessions.has(userId)) startFocusSession(userId, roomId);
+    if (!activeFocusSessions.has(userId)) startFocusSession(userId, roomId, timer);
     else resumeFocusSession(userId);
   }
   startTimerTick(io, userId, roomId, timer);
@@ -388,7 +421,7 @@ async function clearAndSettleUserTimer(userId) {
     clearTimerInterval(timer);
     userTimers.delete(userId);
   }
-  await endFocusSession(userId);
+  await endFocusSession(userId, timer);
 }
 
 // ==================== 离线处理 ====================
@@ -408,6 +441,7 @@ async function handleUserOffline(io, userId) {
     isOnline: false,
   });
   emitToRoom(io, roomId, 'members:update', await getMembersForRoom(roomId));
+  io.emit('social:refresh', { reason: 'presence' });
 }
 
 // ==================== 离开房间 ====================
@@ -452,6 +486,39 @@ async function handleLeaveRoom(io, socket, userId, roomId) {
   }
 
   io.emit('rooms:changed', { roomId });
+  io.emit('social:refresh', { reason: 'presence' });
+}
+
+// 房主视角房间视图：额外返回专属邀请令牌（仅房主可见）
+function roomViewFor(room, userId) {
+  const pub = toPublicRoom(room);
+  if (room && room.creator_id === userId && room.invite_token) {
+    pub.invite_token = room.invite_token;
+  }
+  return pub;
+}
+
+// 供 HTTP 路由查询好友在线状态 / 当前所在房间（不返回「正在做什么」）
+async function getUserPresenceSnapshot(userId) {
+  const online = isUserOnline(userId);
+  if (!online) return { online: false, status: 'offline', room: null };
+  const roomId = userRooms.get(userId);
+  if (!roomId) return { online: true, status: 'online', room: null };
+  const room = await stmts.findRoomById(roomId);
+  if (!room) return { online: true, status: 'online', room: null };
+  const timer = userTimers.get(userId);
+  const focusing = timer && timer.roomId === roomId && timer.phase === 'focusing';
+  return {
+    online: true,
+    status: focusing ? 'focusing' : 'resting',
+    room: {
+      id: room.id,
+      name: room.name,
+      room_code: room.room_code,
+      is_private: room.is_private,
+      has_password: room.password_hash ? 1 : 0,
+    },
+  };
 }
 
 // ==================== 主处理函数 ====================
@@ -523,14 +590,14 @@ function setupSocketHandlers(io) {
       const restoreStatus = timer.phase === 'focusing' ? 'focusing' : 'resting';
       await stmts.updateMemberStatus(restoreStatus, roomId, userId);
       if (timer.phase === 'focusing' && !activeFocusSessions.has(userId)) {
-        startFocusSession(userId, roomId);
+        startFocusSession(userId, roomId, timer);
       }
 
       const members = await getMembersForRoom(roomId);
       const messages = (await stmts.findRecentMessages(roomId)).reverse();
 
       socket.emit('room:state', {
-        room: toPublicRoom(room),
+        room: roomViewFor(room, userId),
         members,
         messages,
         timer: buildTimerSnapshot(timer),
@@ -548,6 +615,7 @@ function setupSocketHandlers(io) {
         isOnline: true,
       });
       broadcastToRoom(io, roomId, 'members:update', await getMembersForRoom(roomId));
+      io.emit('social:refresh', { reason: 'presence' });
 
       if (!existing) io.emit('rooms:changed', { roomId });
     });
@@ -574,11 +642,37 @@ function setupSocketHandlers(io) {
         return socket.emit('error', { message: '无效的计时模式' });
       }
 
+      // 正在做什么 / 关联任务：开始计时前可选任务或自由填写
+      let activity = typeof data.activity === 'string' ? data.activity.trim() : '';
+      if (activity.length > 40) activity = activity.slice(0, 40);
+      let taskId = null;
+      let taskTitle = null;
+      let taskSubject = null;
+      if (data.taskId != null && data.taskId !== '') {
+        const task = await stmts.findTaskById(Number(data.taskId), userId);
+        if (!task) {
+          return socket.emit('error', { message: '所选任务不存在或已删除' });
+        }
+        taskId = task.id;
+        taskTitle = task.title;
+        taskSubject = task.subject || null;
+        if (!activity) activity = task.title;
+      }
+      // 未显式传 activity 时，默认沿用上一次计时填写的内容
+      if (!activity && typeof data.activity !== 'string') {
+        activity = timer.activity || '';
+      }
+
       timer.mode = mode;
       timer.phase = 'focusing';
       timer.pausedPhase = null;
       timer.pausedReason = null;
       timer.startedAt = new Date().toISOString();
+      timer.activity = activity;
+      timer.activityVisible = data.activityVisible !== false;
+      timer.taskId = taskId;
+      timer.taskTitle = taskTitle;
+      timer.taskSubject = taskSubject;
 
       if (mode === TIMER_MODE.STOPWATCH) {
         timer.elapsed = 0;
@@ -599,7 +693,7 @@ function setupSocketHandlers(io) {
         timer.elapsed = 0;
       }
 
-      startFocusSession(userId, roomId);
+      startFocusSession(userId, roomId, timer);
       await updateUserStatus(io, userId, roomId, 'focusing');
       startTimerTick(io, userId, roomId, timer);
 
@@ -645,7 +739,7 @@ function setupSocketHandlers(io) {
       timer.pausedReason = null;
 
       if (resumePhase === 'focusing') {
-        if (!activeFocusSessions.has(userId)) startFocusSession(userId, roomId);
+        if (!activeFocusSessions.has(userId)) startFocusSession(userId, roomId, timer);
         else resumeFocusSession(userId);
         await updateUserStatus(io, userId, roomId, 'focusing');
       }
@@ -694,6 +788,71 @@ function setupSocketHandlers(io) {
       emitToUser(io, userId, 'timer:cancelled', { message: '你取消了计时' });
       emitToUser(io, userId, 'timer:tick', buildTimerSnapshot(fresh));
       emitToRoom(io, roomId, 'leaderboard:update', await getLeaderboardData(roomId));
+    });
+
+    // ==================== 个人计时器：修改「正在做什么」与可见性 ====================
+    socket.on('timer:activity', async (data = {}) => {
+      const roomId = userRooms.get(userId);
+      if (!roomId) return;
+
+      const timer = getUserTimerState(userId, roomId);
+      const isFocusing = timer.phase === 'focusing' ||
+        (timer.phase === 'paused' && timer.pausedPhase === 'focusing');
+      if (!isFocusing) {
+        return socket.emit('error', { message: '只有专注中才能修改正在做什么' });
+      }
+
+      const session = activeFocusSessions.get(userId);
+      // 专注中也可以切换关联任务；taskId 传空表示脱离任务、只保留自由填写的内容
+      if (data.taskId !== undefined) {
+        if (data.taskId) {
+          const task = await stmts.findTaskById(Number(data.taskId), userId);
+          if (!task) {
+            return socket.emit('error', { message: '所选任务不存在或已删除' });
+          }
+          timer.taskId = task.id;
+          timer.taskTitle = task.title;
+          timer.taskSubject = task.subject || null;
+          if (typeof data.activity !== 'string' && !timer.activity) {
+            timer.activity = task.title;
+          }
+          if (session) {
+            session.taskId = task.id;
+            session.taskTitle = task.title;
+            session.subject = task.subject || session.subject || null;
+          }
+        } else {
+          timer.taskId = null;
+          timer.taskTitle = null;
+          timer.taskSubject = null;
+          if (session) {
+            session.taskId = null;
+            session.taskTitle = null;
+            session.subject = null;
+          }
+        }
+      }
+
+      if (typeof data.activity === 'string') {
+        let activity = data.activity.trim();
+        if (activity.length > 40) activity = activity.slice(0, 40);
+        timer.activity = activity;
+        if (session) session.activity = activity;
+      } else if (data.taskId && timer.activity && session) {
+        session.activity = timer.activity;
+      }
+      if (typeof data.activityVisible === 'boolean') {
+        timer.activityVisible = data.activityVisible;
+      }
+
+      const snapshot = buildTimerSnapshot(timer);
+      emitToUser(io, userId, 'timer:activityUpdated', snapshot);
+      broadcastToRoom(io, roomId, 'member:activity', {
+        userId,
+        activity: timer.phase === 'focusing' && timer.activityVisible !== false ? (timer.activity || null) : null,
+        activityVisible: timer.activityVisible !== false,
+      });
+      broadcastToRoom(io, roomId, 'members:update', await getMembersForRoom(roomId));
     });
 
     // ==================== 聊天消息（不再受计时器限制；勿扰是个人本地开关） ====================
@@ -758,11 +917,11 @@ function setupSocketHandlers(io) {
       const restoreStatus = timer.phase === 'focusing' ? 'focusing' : 'resting';
       await stmts.updateMemberStatus(restoreStatus, roomId, userId);
       if (timer.phase === 'focusing' && !activeFocusSessions.has(userId)) {
-        startFocusSession(userId, roomId);
+        startFocusSession(userId, roomId, timer);
       }
 
       socket.emit('room:state', {
-        room: toPublicRoom(room),
+        room: roomViewFor(room, userId),
         members: await getMembersForRoom(roomId),
         messages: (await stmts.findRecentMessages(roomId)).reverse(),
         timer: buildTimerSnapshot(timer),
@@ -775,6 +934,7 @@ function setupSocketHandlers(io) {
         isOnline: true,
       });
       broadcastToRoom(io, roomId, 'members:update', await getMembersForRoom(roomId));
+      io.emit('social:refresh', { reason: 'presence' });
     });
   });
 
@@ -806,4 +966,4 @@ function setupSocketHandlers(io) {
   }, 10000);
 }
 
-module.exports = { setupSocketHandlers };
+module.exports = { setupSocketHandlers, getUserPresenceSnapshot, roomViewFor };

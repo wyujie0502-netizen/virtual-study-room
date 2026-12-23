@@ -50,12 +50,12 @@ export function Button({
     'danger-soft': 'bg-rose-50 text-rose-600 border border-rose-100 hover:bg-rose-100',
   };
   const sizes = {
-    xs: 'h-7 px-2.5 text-xs rounded-lg gap-1',
-    sm: 'h-9 px-3 text-sm rounded-xl gap-1.5',
-    md: 'h-10 px-4 text-sm rounded-xl gap-2',
+    xs: 'h-8 px-2.5 text-xs rounded-lg gap-1 sm:h-7',
+    sm: 'h-10 px-3 text-sm rounded-xl gap-1.5 sm:h-9',
+    md: 'h-11 px-4 text-sm rounded-xl gap-2 sm:h-10',
     lg: 'h-12 px-5 text-[15px] rounded-xl gap-2',
-    icon: 'h-9 w-9 rounded-xl justify-center',
-    'icon-sm': 'h-8 w-8 rounded-lg justify-center',
+    icon: 'h-10 w-10 rounded-xl justify-center sm:h-9 sm:w-9',
+    'icon-sm': 'h-9 w-9 rounded-lg justify-center sm:h-8 sm:w-8',
   };
   return (
     <button
@@ -210,14 +210,19 @@ export function Modal({
   return (
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink-900/40 p-4 backdrop-blur-sm animate-fade-in"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-ink-900/40 backdrop-blur-sm animate-fade-in sm:items-center sm:p-4"
       onMouseDown={(e) => { if (e.target === overlayRef.current) onClose?.(); }}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={cx('w-full animate-scale-in rounded-2xl border border-ink-200/70 bg-cream p-6 shadow-lift', maxWidth, className)}
+        className={cx(
+          'max-h-[90dvh] w-full overflow-y-auto rounded-t-3xl border border-ink-200/70 bg-cream px-5 pt-5 shadow-lift animate-slide-up',
+          'pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:animate-scale-in sm:rounded-2xl sm:p-6',
+          maxWidth,
+          className
+        )}
       >
         {(title || onClose) && (
           <div className="mb-5 flex items-start justify-between gap-4">
@@ -231,7 +236,7 @@ export function Modal({
           </div>
         )}
         {children}
-        {footer && <div className="mt-6 flex justify-end gap-2.5">{footer}</div>}
+        {footer && <div className="modal-footer mt-6 flex justify-end gap-2.5">{footer}</div>}
       </div>
     </div>
   );

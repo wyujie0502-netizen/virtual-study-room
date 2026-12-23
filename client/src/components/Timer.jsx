@@ -21,7 +21,12 @@ const MODE_LABELS = {
   countdown: '倒计时',
 };
 
-export default function Timer({ timerState, onStart, onStop, onCancel, onPause, onResume, large = false }) {
+export default function Timer({
+  timerState, onStart, onStop, onCancel, onPause, onResume, large = false,
+  showActivity = true, activity = '', activityVisible = true, taskId = '', tasks = [],
+  onActivityChange, onActivityVisibleChange, onTaskChange, onActivityBlur,
+  activityDirty = false, activitySaving = false,
+}) {
   const {
     mode = 'pomodoro',
     phase,
@@ -30,6 +35,7 @@ export default function Timer({ timerState, onStart, onStop, onCancel, onPause, 
     elapsed,
     totalDuration,
     focusDuration,
+    taskTitle,
   } = timerState;
 
   // 当前选择的模式（仅在 idle 时可切换）
@@ -94,18 +100,28 @@ export default function Timer({ timerState, onStart, onStop, onCancel, onPause, 
     : 'bg-cream text-ink-400 border-ink-200';
 
   const handleStart = () => {
+    const activityPayload = {
+      activity: String(activity || '').trim().slice(0, 40),
+      activityVisible: activityVisible !== false,
+      ...(taskId ? { taskId: Number(taskId) } : {}),
+    };
     if (selectedMode === 'pomodoro') {
-      onStart({ mode: 'pomodoro', focusDuration: customFocus, breakDuration: customBreak });
+      onStart({ mode: 'pomodoro', focusDuration: customFocus, breakDuration: customBreak, ...activityPayload });
     } else if (selectedMode === 'stopwatch') {
-      onStart({ mode: 'stopwatch' });
+      onStart({ mode: 'stopwatch', ...activityPayload });
     } else {
-      onStart({ mode: 'countdown', duration: countdownMin * 60 });
+      onStart({ mode: 'countdown', duration: countdownMin * 60, ...activityPayload });
     }
   };
 
   const isRunning = !isIdle;
   // 正计时在「专注中」时按钮是「结束计时」，其余进行中状态的按钮是「取消计时」
   const showEndStopwatch = mode === 'stopwatch' && effectivePhase === 'focusing';
+  const isFocusPhase = !isIdle && effectivePhase === 'focusing';
+  const canEditActivity = isIdle || isFocusPhase;
+  const taskOptions = Array.isArray(tasks) ? tasks : [];
+  const selectedTaskMissing = taskId && !taskOptions.some((t) => String(t.id) === String(taskId));
+  const hasActivityBlock = showActivity;
 
   const ringSize = large ? 'w-64 h-64' : 'w-44 h-44';
   const timeTextSize = large ? 'text-6xl' : 'text-[34px]';
@@ -124,6 +140,75 @@ export default function Timer({ timerState, onStart, onStop, onCancel, onPause, 
         </div>
         <Badge tone="neutral" className="flex-shrink-0">独立计时</Badge>
       </div>
+
+      {/* 正在做什么：开始前可选今日任务或自由填写，专注中可随时修改与切换可见性 */}
+      {hasActivityBlock && (
+        <div className="mb-4 rounded-2xl border border-ink-200/70 bg-cream/50 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-[11px] font-semibold text-ink-500">
+              <Icon name="flag" className="h-3.5 w-3.5 text-amber-600" />
+              正在做什么
+            </span>
+            <button
+              type="button"
+              onClick={() => onActivityVisibleChange?.(!(activityVisible !== false))}
+              disabled={!canEditActivity}
+              className={cx(
+                'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition disabled:cursor-not-allowed disabled:opacity-50',
+                activityVisible !== false
+                  ? 'border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100'
+                  : 'border-ink-200 bg-white text-ink-400 hover:bg-ink-50'
+              )}
+              title={activityVisible !== false ? '同房间成员在你专注时能看到具体内容' : '同房间成员只看到你在专注，看不到具体内容'}
+            >
+              <Icon name={activityVisible !== false ? 'eye' : 'eyeOff'} className="h-3 w-3" />
+              {activityVisible !== false ? '同屋可见' : '仅显示专注中'}
+            </button>
+          </div>
+          <div className="mt-2 flex items-center gap-2">
+            <input
+              type="text"
+              value={activity}
+              onChange={(e) => onActivityChange?.(e.target.value)}
+              onBlur={() => { if (!isIdle && activityDirty) onActivityBlur?.(); }}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !isIdle && activityDirty) { e.currentTarget.blur(); } }}
+              disabled={!canEditActivity}
+              maxLength={40}
+              placeholder={isFocusPhase ? '正在做什么？可随时修改' : '比如：408 数据结构 二叉树'}
+              aria-label="正在做什么"
+              className="h-9 w-full min-w-0 flex-1 rounded-xl border border-ink-200 bg-white px-3 text-sm text-ink-800 placeholder:text-ink-300 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/10 disabled:cursor-not-allowed disabled:bg-ink-50 disabled:text-ink-400"
+            />
+            {!isIdle && activityDirty && (
+              <Button type="button" size="xs" onClick={() => onActivityBlur?.()} loading={activitySaving} className="flex-shrink-0">
+                保存
+              </Button>
+            )}
+          </div>
+          {canEditActivity && (taskOptions.length > 0 || selectedTaskMissing || taskId) && (
+            <select
+              value={taskId ? String(taskId) : ''}
+              onChange={(e) => onTaskChange?.(e.target.value)}
+              aria-label="选择今日任务"
+              className="mt-2 h-9 w-full rounded-xl border border-ink-200 bg-white px-2.5 text-xs text-ink-600 focus:border-brand-500 focus:outline-none"
+            >
+              <option value="">不关联任务（自由填写）</option>
+              {selectedTaskMissing && <option value={String(taskId)}>已选任务：{taskTitle || '任务'}</option>}
+              {taskOptions.map((t) => (
+                <option key={t.id} value={String(t.id)}>
+                  {t.status === 'done' ? '✓ ' : ''}{t.title}{t.subject ? ` · ${t.subject}` : ''}
+                </option>
+              ))}
+            </select>
+          )}
+          <p className="mt-1.5 text-[10px] leading-snug text-ink-400">
+            {canEditActivity
+              ? (activityVisible !== false
+                ? '专注时同房间成员可以看到你在做什么；休息和暂停时不显示具体内容。'
+                : '已隐藏具体内容：同房间成员只会看到你「专注中」。')
+              : '休息中不展示具体内容，回到专注后可继续修改。'}
+          </p>
+        </div>
+      )}
 
       {/* 模式选择器 - 仅在 idle 时可切换 */}
       {isIdle && (

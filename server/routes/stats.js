@@ -1,6 +1,7 @@
 const express = require('express');
 const { stmts } = require('../db');
 const { authMiddleware } = require('../middleware/auth');
+const { cstDateStr, addDaysStr, isValidDateStr } = require('../utils/time');
 
 const router = express.Router();
 
@@ -22,15 +23,7 @@ function formatShortTime(totalSeconds) {
   return `${minutes}m`;
 }
 
-// ==================== 北京时间（UTC+8）自然日工具 ====================
-// 与 db.js 中 date(start_time, '+8 hours') 保持同一口径，服务端无论部署在哪个时区都一致
-function cstDateStr(date = new Date()) {
-  return new Date(date.getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
-}
-
-function cstMonthStr(date = new Date()) {
-  return cstDateStr(date).slice(0, 7);
-}
+// 北京时间（UTC+8）自然日工具统一放在 ../utils/time.js 中
 
 // ==================== 计算连续学习天数 ====================
 async function calculateStreak(userId) {
@@ -42,8 +35,7 @@ async function calculateStreak(userId) {
 
   // 今天还没学：允许从昨天起算；昨天也没学则连续中断
   if (!dateSet.has(todayStr)) {
-    const [y, m, d] = todayStr.split('-').map(Number);
-    const yesterdayStr = new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10);
+    const yesterdayStr = addDaysStr(todayStr, -1);
     if (!dateSet.has(yesterdayStr)) return 0;
   }
 
@@ -96,15 +88,16 @@ router.get('/dashboard', async (req, res) => {
   }
 
   const weekDays = [];
-  // 按北京时间的「今天」推算本周一到周日，日期加减用 UTC 零点计算，不受服务器本地时区影响
+  // 按北京时间的「今天」推算本周一到周日
   const [ty, tm, td] = today.split('-').map(Number);
   const todayUtc = new Date(Date.UTC(ty, tm - 1, td));
   const dayOfWeek = todayUtc.getUTCDay();
   const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+  const weekMonday = addDaysStr(today, mondayOffset);
+  const weekSunday = addDaysStr(weekMonday, 6);
 
   for (let i = 0; i < 7; i++) {
-    const d = new Date(Date.UTC(ty, tm - 1, td + mondayOffset + i));
-    const dateStr = d.toISOString().slice(0, 10);
+    const dateStr = addDaysStr(weekMonday, i);
     const seconds = weekMap[dateStr] || 0;
     weekDays.push({
       date: dateStr,
@@ -122,16 +115,29 @@ router.get('/dashboard', async (req, res) => {
   const goalRow = await stmts.getUserWeeklyGoal(userId);
   const weeklyGoalMinutes = goalRow ? goalRow.weekly_goal_minutes : 0;
 
+  // 本周各科专注时长分布
+  const subjectRows = await stmts.getUserSubjectFocus(userId, weekMonday, weekSunday);
+  const subjectTotal = subjectRows.reduce((sum, row) => sum + Number(row.total_seconds || 0), 0);
+  const subjectStats = subjectRows.map((row) => ({
+    subject: row.subject,
+    totalSeconds: Number(row.total_seconds || 0),
+    displayTime: formatDisplayTime(Number(row.total_seconds || 0)),
+    percent: subjectTotal > 0 ? Math.round((Number(row.total_seconds || 0) / subjectTotal) * 100) : 0,
+  }));
+
   res.json({
     totalSeconds,
     todaySeconds,
     streak,
     sessionCount,
     weekDays,
+    weekStart: weekMonday,
+    weekEnd: weekSunday,
     displayTotal: formatDisplayTime(totalSeconds),
     displayToday: formatDisplayTime(todaySeconds),
     weekTotalSeconds,
     weeklyGoalMinutes,
+    subjectStats,
   });
 });
 
@@ -140,7 +146,7 @@ router.get('/calendar', async (req, res) => {
   const userId = req.user.id;
   let month = req.query.month;
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month || '')) {
-    month = cstMonthStr();
+    month = cstDateStr().slice(0, 7);
   }
   const rows = await stmts.getUserMonthlyFocus(userId, month);
   res.json({
@@ -182,6 +188,10 @@ router.get('/sessions', async (req, res) => {
     endTime: s.end_time,
     durationSeconds: s.duration_seconds,
     displayDuration: formatDisplayTime(s.duration_seconds),
+    taskId: s.task_id || null,
+    taskTitle: s.task_title || null,
+    subject: s.subject || null,
+    activity: s.activity || null,
   }));
 
   res.json({ sessions: result });

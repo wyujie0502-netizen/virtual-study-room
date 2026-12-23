@@ -11,12 +11,131 @@ import Leaderboard from '../components/Leaderboard';
 import WhiteNoise from '../components/WhiteNoise';
 import Icon, { cx } from '../components/Icon';
 import { Avatar, Badge, Button, ConfirmDialog, Input, Modal, RoomTypeBadge } from '../components/ui';
+import { useToast } from '../components/Toast';
+
+const LS_ACTIVITY = 'vsr_last_activity';
+const LS_ACTIVITY_VISIBLE = 'vsr_activity_visible';
 
 const INITIAL_TIMER = {
   mode: 'pomodoro', phase: 'idle', pausedPhase: null, pausedReason: null,
   remaining: 25 * 60, elapsed: 0, totalDuration: 25 * 60,
   focusDuration: 25 * 60, breakDuration: 5 * 60,
+  activity: null, activityVisible: true, taskId: null, taskTitle: null, taskSubject: null,
 };
+
+function todayCST() {
+  return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function readLastActivity() {
+  try { return localStorage.getItem(LS_ACTIVITY) || ''; } catch { return ''; }
+}
+
+function readActivityVisible() {
+  try { return localStorage.getItem(LS_ACTIVITY_VISIBLE) !== '0'; } catch { return true; }
+}
+
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand('copy');
+  document.body.removeChild(ta);
+}
+
+function RoomInfoPanel({ room, members, isCreator, copiedKey, onCopy, onInviteFriend, onReset }) {
+  const inviteUrl = room.invite_token ? `${window.location.origin}/invite/${room.invite_token}` : '';
+  return (
+    <div className="surface p-5">
+      <h3 className="mb-4 flex items-center gap-2 text-sm font-semibold text-ink-700">
+        <Icon name="info" className="h-4 w-4 text-brand-700" />
+        房间信息与邀请
+      </h3>
+
+      <div className="rounded-xl border border-ink-200/70 bg-cream/60 p-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <p className="text-[11px] text-ink-400">房间码</p>
+            <p className="mt-0.5 font-mono text-xl font-bold tracking-[0.2em] text-brand-800">{room.room_code}</p>
+          </div>
+          <div className="flex flex-shrink-0 items-center gap-1">
+            <Button variant="secondary" size="xs" onClick={() => onCopy(room.room_code, '房间码', 'code')}>
+              <Icon name={copiedKey === 'code' ? 'check' : 'link'} className="h-3 w-3" />{copiedKey === 'code' ? '已复制' : '复制'}
+            </Button>
+            {isCreator && (
+              <button type="button" onClick={() => onReset('code')} className="rounded-lg px-1.5 py-1 text-[11px] text-ink-400 transition hover:bg-white hover:text-amber-700" title="重置房间码，旧房间码立即失效">
+                重置
+              </button>
+            )}
+          </div>
+        </div>
+        <p className="mt-2 text-[11px] leading-relaxed text-ink-400">把房间码发给朋友，在大厅输入 6 位房间码就能找到这间房。{room.has_password ? '密码房加入时需要密码。' : ''}</p>
+      </div>
+
+      {isCreator && inviteUrl && (
+        <div className="mt-3 rounded-xl border border-amber-200/70 bg-amber-50/60 p-3.5">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-800">
+            <Icon name="crown" className="h-3.5 w-3.5" />房主免密邀请链接
+          </div>
+          <p className="mt-1.5 break-all rounded-lg border border-amber-200/60 bg-white/70 px-2.5 py-1.5 font-mono text-[10px] leading-relaxed text-ink-600">{inviteUrl}</p>
+          <div className="mt-2 flex items-center gap-2">
+            <Button variant="secondary" size="xs" onClick={() => onCopy(inviteUrl, '邀请链接', 'link')} className="border-amber-200">
+              <Icon name={copiedKey === 'link' ? 'check' : 'link'} className="h-3 w-3" />{copiedKey === 'link' ? '已复制' : '复制邀请链接'}
+            </Button>
+            <button type="button" onClick={() => onReset('link')} className="rounded-lg px-1.5 py-1 text-[11px] text-amber-700 underline-offset-2 hover:underline">
+              重置链接
+            </button>
+          </div>
+          <p className="mt-1.5 text-[10px] leading-relaxed text-amber-700/80">
+            {room.has_password ? '这是密码房：只有房主发出的这份邀请链接 / 邀请可以免密进入。' : '朋友打开链接可直接加入房间。'}重置后旧链接立即失效。
+          </p>
+        </div>
+      )}
+
+      {!isCreator && room.has_password && (
+        <p className="mt-3 rounded-xl bg-amber-50/70 px-3 py-2.5 text-[11px] leading-relaxed text-amber-800">
+          这是一间密码房：你可以把房间码或房间链接发给好友，对方加入时需要输入房间密码；只有房主发出的定向邀请或邀请链接可以免密进入。
+        </p>
+      )}
+
+      <Button variant="soft" size="sm" className="mt-3 w-full" onClick={onInviteFriend}>
+        <Icon name="users" className="h-3.5 w-3.5" />邀请好友进房间
+      </Button>
+
+      <div className="mt-4 space-y-3 border-t border-ink-100 pt-3.5 text-sm">
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-ink-400">创建者</span>
+          <span className="flex min-w-0 items-center gap-2 font-medium text-ink-800">
+            <Avatar nickname={room.creator_nickname} size="xs" className="ring-0" />
+            <span className="truncate">{room.creator_nickname}</span>
+          </span>
+        </div>
+        <div className="flex items-center justify-between">
+          <span className="text-ink-400">房间人数</span>
+          <span className="font-medium text-ink-800 tabular-nums">{members.length} / 8</span>
+        </div>
+        <div className="flex items-center justify-between">
+          <span className="text-ink-400">房间类型</span>
+          <RoomTypeBadge room={room} />
+        </div>
+        <div className="flex items-center justify-between">
+          <span className="text-ink-400">计时方式</span>
+          <span className="font-medium text-ink-800">各自独立</span>
+        </div>
+      </div>
+      <div className="mt-4 rounded-xl bg-cream/70 px-3.5 py-3 text-xs leading-relaxed text-ink-400">
+        这里不是统一作息的教室：每个人按自己的节奏开始、暂停和结束，互不影响。
+      </div>
+    </div>
+  );
+}
 
 export default function RoomPage() {
   const { roomId } = useParams();
@@ -24,6 +143,7 @@ export default function RoomPage() {
   const location = useLocation();
   const { user } = useAuth();
   const { getSocket, connected } = useSocket();
+  const toast = useToast();
 
   // ✅ 从路由 state 获取房间数据（创建/加入时传入，跳过 HTTP join）
   const passedRoom = location.state?.roomData || null;
@@ -33,7 +153,7 @@ export default function RoomPage() {
   const [leaderboard, setLeaderboard] = useState([]);
   const [timerState, setTimerState] = useState(INITIAL_TIMER);
   const [error, setError] = useState('');
-  const [httpJoinNeeded] = useState(!passedRoom); // 有预传数据就不需要 HTTP join
+  const [httpJoinNeeded] = useState(!passedRoom);
   const [fetching, setFetching] = useState(!passedRoom);
   const [fetchError, setFetchError] = useState('');
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
@@ -53,17 +173,75 @@ export default function RoomPage() {
   const [dndExpanded, setDndExpanded] = useState(false);
   const [dndUnread, setDndUnread] = useState(0);
 
+  // 正在做什么（专注内容）与今日任务
+  const [activity, setActivity] = useState(() => readLastActivity());
+  const [activityVisible, setActivityVisible] = useState(() => readActivityVisible());
+  const [selectedTaskId, setSelectedTaskId] = useState('');
+  const [activityDirty, setActivityDirty] = useState(false);
+  const [activitySaving, setActivitySaving] = useState(false);
+  const [todayTasks, setTodayTasks] = useState([]);
+
+  // 移动端布局状态
+  const [mobileTab, setMobileTab] = useState('timer');
+  const [chatUnread, setChatUnread] = useState(0);
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  // 邀请好友 / 房间码与链接
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [friendsList, setFriendsList] = useState([]);
+  const [friendsLoading, setFriendsLoading] = useState(false);
+  const [inviteSelected, setInviteSelected] = useState(null);
+  const [inviteMsg, setInviteMsg] = useState('');
+  const [inviteSending, setInviteSending] = useState(false);
+  const [sentInviteIds, setSentInviteIds] = useState([]);
+  const [copiedKey, setCopiedKey] = useState('');
+  const [resetConfirm, setResetConfirm] = useState(null);
+
+  // Wake Lock：专注时尽量让屏幕保持常亮（不支持则降级隐藏提示）
+  const [wakeState, setWakeState] = useState(() => (
+    typeof navigator !== 'undefined' && 'wakeLock' in navigator ? 'inactive' : 'unsupported'
+  ));
+  const wakeLockRef = useRef(null);
+
   const errorTimerRef = useRef(null);
   const socketRef = useRef(null);
-  const joinedRoomIdRef = useRef(null);   // 已通过 room:join 进入的房间 id；用于区分「首次进房」和「断线重连」
-  const leaveTimerRef = useRef(null);     // 延迟发送 room:leave 的定时器（StrictMode 保护）
+  const joinedRoomIdRef = useRef(null);
+  const leaveTimerRef = useRef(null);
   const passwordRef = useRef(location.state?.password || '');
   const dndRef = useRef(dnd);
   const dndExpandedRef = useRef(dndExpanded);
+  const mobileTabRef = useRef(mobileTab);
+  const activitySavingTimerRef = useRef(null);
   const hasRoom = !!room;
 
   useEffect(() => { dndRef.current = dnd; }, [dnd]);
   useEffect(() => { dndExpandedRef.current = dndExpanded; }, [dndExpanded]);
+  useEffect(() => {
+    mobileTabRef.current = mobileTab;
+    if (mobileTab === 'chat') setChatUnread(0);
+  }, [mobileTab]);
+
+  // 本地记住上次填写的「正在做什么」与可见性，下次默认带出
+  useEffect(() => {
+    try { localStorage.setItem(LS_ACTIVITY, activity || ''); } catch { /* ignore */ }
+  }, [activity]);
+  useEffect(() => {
+    try { localStorage.setItem(LS_ACTIVITY_VISIBLE, activityVisible ? '1' : '0'); } catch { /* ignore */ }
+  }, [activityVisible]);
+
+  // 加载今日任务（来自个人学习计划）
+  useEffect(() => {
+    let cancelled = false;
+    api.get('/plans')
+      .then((res) => {
+        if (cancelled) return;
+        const today = res.data.today || todayCST();
+        const tasks = (res.data.tasks || []).filter((t) => t.planDate === today);
+        setTodayTasks(tasks);
+      })
+      .catch(() => { /* 计划加载失败不影响计时 */ });
+    return () => { cancelled = true; };
+  }, []);
 
   // 专注视图：Esc 退出 + 锁定页面滚动
   useEffect(() => {
@@ -77,6 +255,55 @@ export default function RoomPage() {
       document.body.style.overflow = prev;
     };
   }, [focusMode]);
+
+  // ==================== Wake Lock ====================
+  const focusingNow = timerState.phase === 'focusing';
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) {
+      setWakeState('unsupported');
+      return undefined;
+    }
+    if (!focusingNow) {
+      const prev = wakeLockRef.current;
+      wakeLockRef.current = null;
+      if (prev) prev.release().catch(() => {});
+      setWakeState('inactive');
+      return undefined;
+    }
+    let cancelled = false;
+    const requestLock = async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const sentinel = await navigator.wakeLock.request('screen');
+        if (cancelled) {
+          sentinel.release().catch(() => {});
+          return;
+        }
+        wakeLockRef.current = sentinel;
+        setWakeState('active');
+        sentinel.addEventListener('release', () => {
+          if (!cancelled && wakeLockRef.current === sentinel) {
+            wakeLockRef.current = null;
+            setWakeState('inactive');
+          }
+        });
+      } catch (err) {
+        if (!cancelled) setWakeState('denied');
+      }
+    };
+    requestLock();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && !wakeLockRef.current) requestLock();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      const sentinel = wakeLockRef.current;
+      wakeLockRef.current = null;
+      if (sentinel) sentinel.release().catch(() => {});
+    };
+  }, [focusingNow]);
 
   // ==================== HTTP join（仅在无预传数据时执行；支持密码房） ====================
   const tryJoinRoom = useCallback(async (pwd) => {
@@ -109,18 +336,15 @@ export default function RoomPage() {
   }, [httpJoinNeeded, tryJoinRoom]);
 
   // ==================== Socket 连接 ====================
-  // 依赖里只放「是否已拿到房间 / 是否连上 / 房间号」这类稳定值；
-  // 不能依赖 room 对象本身——room:state 每次都会 setRoom(新对象)，否则会反复触发本 effect 重发 room:join。
   useEffect(() => {
-    if (!hasRoom) return;        // 还没拿到房间数据
-    if (!connected) return;      // socket 还没连上
+    if (!hasRoom) return;
+    if (!connected) return;
     const socket = getSocket();
     if (!socket) return;
 
     socketRef.current = socket;
     const numericRoomId = parseInt(roomId, 10);
 
-    // 首次进入该房间：发送 room:join（带密码）；断线后重连回来：发送 room:reconnect 恢复
     if (joinedRoomIdRef.current !== numericRoomId) {
       const joinData = { roomId: numericRoomId };
       if (passwordRef.current) joinData.password = passwordRef.current;
@@ -137,13 +361,25 @@ export default function RoomPage() {
       errorTimerRef.current = setTimeout(() => setError(''), dur);
     };
 
-    // 全部用「具名函数」绑定，清理时按函数逐个 off，
-    // 避免 socket.off('disconnect') 把 SocketProvider 自己注册的 disconnect 监听也一起删掉
+    const syncFromTimerSnapshot = (snap, { keepActivityIfEmpty = false } = {}) => {
+      if (!snap) return;
+      setTimerState((prev) => ({ ...prev, ...snap }));
+      if (typeof snap.activity === 'string' && snap.activity) {
+        setActivity(snap.activity);
+      } else if (keepActivityIfEmpty) {
+        setActivity((prev) => prev || readLastActivity());
+      }
+      if (typeof snap.activityVisible === 'boolean') setActivityVisible(snap.activityVisible);
+      setSelectedTaskId(snap.taskId ? String(snap.taskId) : '');
+      setActivityDirty(false);
+      setActivitySaving(false);
+    };
+
     const onRoomState = (data) => {
       setRoom(data.room);
       setMembers(data.members || []);
       setMessages(data.messages || []);
-      if (data.timer) setTimerState((prev) => ({ ...prev, ...data.timer }));
+      if (data.timer) syncFromTimerSnapshot(data.timer, { keepActivityIfEmpty: true });
       if (data.leaderboard) setLeaderboard(data.leaderboard);
     };
     const onMemberJoined = (data) => {
@@ -156,12 +392,32 @@ export default function RoomPage() {
     };
     const onMemberLeft = (data) => setMembers((prev) => prev.filter((m) => m.userId !== data.userId));
     const onMemberStatus = (data) => setMembers((prev) => prev.map((m) => (m.userId === data.userId ? { ...m, ...data } : m)));
-    const onTimerStarted = (data) => setTimerState((prev) => ({ ...prev, ...data }));
+    const onMemberActivity = (data) => setMembers((prev) => prev.map((m) => (
+      m.userId === data.userId ? { ...m, activity: data.activity, activityVisible: data.activityVisible } : m
+    )));
+    const onTimerStarted = (data) => {
+      setTimerState((prev) => ({ ...prev, ...data }));
+      if (typeof data.activity === 'string') setActivity(data.activity);
+      if (typeof data.activityVisible === 'boolean') setActivityVisible(data.activityVisible);
+      setSelectedTaskId(data.taskId ? String(data.taskId) : '');
+      setActivityDirty(false);
+      setActivitySaving(false);
+    };
     const onTimerTick = (data) => setTimerState((prev) => ({ ...prev, ...data }));
+    const onTimerActivityUpdated = (data) => {
+      if (data) {
+        setTimerState((prev) => ({ ...prev, ...data }));
+        if (typeof data.activity === 'string') setActivity(data.activity);
+        if (typeof data.activityVisible === 'boolean') setActivityVisible(data.activityVisible);
+        setSelectedTaskId(data.taskId ? String(data.taskId) : '');
+      }
+      setActivitySaving(false);
+      setActivityDirty(false);
+      if (activitySavingTimerRef.current) { clearTimeout(activitySavingTimerRef.current); activitySavingTimerRef.current = null; }
+    };
     const onPhaseChange = (data) => {
       setTimerState((prev) => ({ ...prev, phase: data.phase, pausedPhase: null, pausedReason: null }));
       showToast(data.message, data.message.includes('休息') ? 'success' : 'info');
-      // 计时结束提示音：专注/倒计时完成播放上行提示音，休息结束播放下行提示音
       const msg = data.message || '';
       if (data.phase === 'resting' || msg.includes('倒计时结束')) {
         playChime('focusDone');
@@ -169,15 +425,25 @@ export default function RoomPage() {
         playChime('restDone');
       }
     };
-    const onTimerCancelled = () => setTimerState({ ...INITIAL_TIMER });
+    const onTimerCancelled = () => {
+      setTimerState({ ...INITIAL_TIMER });
+      setSelectedTaskId('');
+      setActivityDirty(false);
+      setActivitySaving(false);
+    };
     const onChatMessage = (data) => {
       setMessages((prev) => [...prev, data]);
-      // 勿扰且聊天区收起时：不显示内容、不自动滚动，只累加未读计数（自己发的消息不算）
-      if (dndRef.current && !dndExpandedRef.current && data.userId !== user?.id) {
+      if (data.userId === user?.id) return;
+      const viewingChat = mobileTabRef.current === 'chat' && (!dndRef.current || dndExpandedRef.current);
+      if (dndRef.current && !dndExpandedRef.current) {
         setDndUnread((n) => n + 1);
       }
+      if (!viewingChat) setChatUnread((n) => n + 1);
     };
-    const onSocketError = (data) => showToast(data.message, 'error');
+    const onSocketError = (data) => {
+      setActivitySaving(false);
+      showToast(data.message, 'error');
+    };
     const onDisconnect = () => setError('连接断开，正在重连...');
     const onOwnerChanged = (data) => {
       setRoom((prev) => prev ? {
@@ -195,9 +461,11 @@ export default function RoomPage() {
     socket.on('member:joined', onMemberJoined);
     socket.on('member:left', onMemberLeft);
     socket.on('member:status', onMemberStatus);
+    socket.on('member:activity', onMemberActivity);
     socket.on('members:update', setMembers);
     socket.on('timer:started', onTimerStarted);
     socket.on('timer:tick', onTimerTick);
+    socket.on('timer:activityUpdated', onTimerActivityUpdated);
     socket.on('timer:phaseChange', onPhaseChange);
     socket.on('timer:cancelled', onTimerCancelled);
     socket.on('chat:message', onChatMessage);
@@ -212,9 +480,11 @@ export default function RoomPage() {
       socket.off('member:joined', onMemberJoined);
       socket.off('member:left', onMemberLeft);
       socket.off('member:status', onMemberStatus);
+      socket.off('member:activity', onMemberActivity);
       socket.off('members:update', setMembers);
       socket.off('timer:started', onTimerStarted);
       socket.off('timer:tick', onTimerTick);
+      socket.off('timer:activityUpdated', onTimerActivityUpdated);
       socket.off('timer:phaseChange', onPhaseChange);
       socket.off('timer:cancelled', onTimerCancelled);
       socket.off('chat:message', onChatMessage);
@@ -227,6 +497,10 @@ export default function RoomPage() {
         clearTimeout(errorTimerRef.current);
         errorTimerRef.current = null;
       }
+      if (activitySavingTimerRef.current) {
+        clearTimeout(activitySavingTimerRef.current);
+        activitySavingTimerRef.current = null;
+      }
     };
   }, [hasRoom, connected, roomId, getSocket]);
 
@@ -237,27 +511,15 @@ export default function RoomPage() {
     navigate(path);
   }, [navigate]);
 
-  const handleLeave = useCallback(() => {
-    setShowLeaveConfirm(true);
-  }, []);
-
+  const handleLeave = useCallback(() => { setShowLeaveConfirm(true); }, []);
   const handleConfirmLeave = useCallback(() => {
     setShowLeaveConfirm(false);
     leaveRoomAndGo('/lobby');
   }, [leaveRoomAndGo]);
+  const handleCancelLeave = useCallback(() => { setShowLeaveConfirm(false); }, []);
+  const handleGoHome = useCallback(() => { leaveRoomAndGo('/home'); }, [leaveRoomAndGo]);
 
-  const handleCancelLeave = useCallback(() => {
-    setShowLeaveConfirm(false);
-  }, []);
-
-  const handleGoHome = useCallback(() => {
-    leaveRoomAndGo('/home');
-  }, [leaveRoomAndGo]);
-
-  const handleDeleteRoom = useCallback(() => {
-    setShowDeleteConfirm(true);
-  }, []);
-
+  const handleDeleteRoom = useCallback(() => { setShowDeleteConfirm(true); }, []);
   const confirmDeleteRoom = useCallback(async () => {
     setDeleting(true);
     try {
@@ -272,9 +534,7 @@ export default function RoomPage() {
     }
   }, [roomId, navigate]);
 
-  // 真实离开页面（组件卸载）时才发送 room:leave。
-  // 延迟到下一个宏任务再发：React 18 StrictMode 开发态会在 mount 后立刻 cleanup 再 mount，
-  // 重新挂载时下面的 setup 会 clearTimeout，从而不会误发 room:leave（生产构建不受影响）。
+  // 真实离开页面（组件卸载）时才发送 room:leave；延迟到下一个宏任务保护 StrictMode
   useEffect(() => {
     if (leaveTimerRef.current) {
       clearTimeout(leaveTimerRef.current);
@@ -288,14 +548,13 @@ export default function RoomPage() {
         if (s && s.connected) {
           s.emit('room:leave');
         } else {
-          // 断线/异常卸载时用 HTTP 兜底，避免成员记录残留在房间里
           api.post(`/rooms/${roomId}/leave`).catch(() => {});
         }
       }, 0);
     };
   }, [roomId]);
 
-  // ==================== 勿扰模式（个人本地开关） ====================
+  // ==================== 勿扰模式 ====================
   const handleToggleDnd = useCallback(() => {
     setDnd((prev) => {
       const next = !prev;
@@ -304,13 +563,13 @@ export default function RoomPage() {
     });
     setDndExpanded(false);
     setDndUnread(0);
+    setChatUnread(0);
   }, []);
-
   const handleExpandDnd = useCallback(() => {
     setDndExpanded(true);
     setDndUnread(0);
+    setChatUnread(0);
   }, []);
-
   const handleCollapseDnd = useCallback(() => {
     setDndExpanded(false);
     setDndUnread(0);
@@ -325,6 +584,129 @@ export default function RoomPage() {
   const handlePauseTimer = () => emit('timer:pause');
   const handleResumeTimer = () => emit('timer:resume');
   const handleSendMessage = (content) => emit('chat:message', { content });
+
+  // ==================== 正在做什么：本地编辑 + 专注中实时同步 ====================
+  const canServerEditActivity = timerState.phase === 'focusing'
+    || (timerState.phase === 'paused' && timerState.pausedPhase === 'focusing');
+
+  const pushActivityUpdate = (nextActivity, nextVisible, nextTaskId) => {
+    const socket = socketRef.current;
+    if (!socket || !socket.connected) {
+      toast.error('连接断开，正在做什么暂未同步');
+      setActivitySaving(false);
+      return;
+    }
+    setActivitySaving(true);
+    setActivityDirty(false);
+    socket.emit('timer:activity', {
+      activity: String(nextActivity || '').trim().slice(0, 40),
+      activityVisible: nextVisible !== false,
+      taskId: nextTaskId ? Number(nextTaskId) : null,
+    });
+    if (activitySavingTimerRef.current) clearTimeout(activitySavingTimerRef.current);
+    activitySavingTimerRef.current = setTimeout(() => {
+      setActivitySaving(false);
+      activitySavingTimerRef.current = null;
+    }, 2200);
+  };
+
+  const handleActivityChange = (value) => {
+    setActivity(value);
+    if (selectedTaskId) {
+      const task = todayTasks.find((t) => String(t.id) === selectedTaskId);
+      if (!task || task.title !== value) setSelectedTaskId('');
+    }
+    if (canServerEditActivity) setActivityDirty(true);
+  };
+
+  const handleActivityBlur = () => {
+    if (!canServerEditActivity || !activityDirty) return;
+    pushActivityUpdate(activity, activityVisible, selectedTaskId);
+  };
+
+  const handleActivityVisibleChange = (nextVisible) => {
+    setActivityVisible(nextVisible);
+    if (canServerEditActivity) pushActivityUpdate(activity, nextVisible, selectedTaskId);
+  };
+
+  const handleTaskChange = (value) => {
+    setSelectedTaskId(value);
+    let nextActivity = activity;
+    if (value) {
+      const task = todayTasks.find((t) => String(t.id) === value);
+      if (task) {
+        nextActivity = task.title;
+        setActivity(task.title);
+      }
+    }
+    if (canServerEditActivity) {
+      pushActivityUpdate(nextActivity, activityVisible, value);
+    } else {
+      setActivityDirty(false);
+    }
+  };
+
+  // ==================== 邀请好友 / 复制 / 重置 ====================
+  const handleCopy = async (text, label, key) => {
+    try {
+      await copyText(text);
+      setCopiedKey(key);
+      toast.success(`${label}已复制`);
+      setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1800);
+    } catch (err) {
+      toast.error('复制失败，请手动长按复制');
+    }
+  };
+
+  const openInviteModal = async () => {
+    setMoreOpen(false);
+    setInviteOpen(true);
+    setInviteSelected(null);
+    setInviteMsg('');
+    setFriendsLoading(true);
+    try {
+      const res = await api.get('/friends');
+      setFriendsList(res.data.friends || []);
+    } catch (err) {
+      toast.error(err.response?.data?.error || '加载好友列表失败');
+    } finally {
+      setFriendsLoading(false);
+    }
+  };
+
+  const handleSendRoomInvite = async () => {
+    if (!inviteSelected || !room) return;
+    setInviteSending(true);
+    try {
+      await api.post(`/rooms/${room.id}/invites`, { inviteeId: inviteSelected.userId, message: inviteMsg.trim() });
+      toast.success(`已邀请 ${inviteSelected.nickname} 进入「${room.name}」`);
+      setSentInviteIds((prev) => (prev.includes(inviteSelected.userId) ? prev : [...prev, inviteSelected.userId]));
+      setInviteOpen(false);
+    } catch (err) {
+      toast.error(err.response?.data?.error || '发送邀请失败');
+    } finally {
+      setInviteSending(false);
+    }
+  };
+
+  const executeReset = async () => {
+    if (!resetConfirm || !room) return;
+    try {
+      if (resetConfirm === 'code') {
+        const res = await api.post(`/rooms/${room.id}/room-code/reset`);
+        setRoom((prev) => (prev ? { ...prev, room_code: res.data.room_code } : prev));
+        toast.success('房间码已重置，旧房间码立即失效');
+      } else {
+        const res = await api.post(`/rooms/${room.id}/invite-link/reset`);
+        setRoom((prev) => (prev ? { ...prev, invite_token: res.data.invite_token } : prev));
+        toast.success('邀请链接已重置，旧链接立即失效');
+      }
+      setResetConfirm(null);
+    } catch (err) {
+      toast.error(err.response?.data?.error || '重置失败');
+      setResetConfirm(null);
+    }
+  };
 
   // ==================== 加载中 / 密码输入 / 错误 ====================
   if (!room) {
@@ -363,12 +745,8 @@ export default function RoomPage() {
                 error={joinPasswordError || undefined}
               />
               <div className="flex gap-2.5">
-                <Button type="button" variant="secondary" className="flex-1" onClick={() => navigate('/lobby')}>
-                  返回大厅
-                </Button>
-                <Button type="submit" loading={fetching} className="flex-1">
-                  {fetching ? '验证中...' : '进入房间'}
-                </Button>
+                <Button type="button" variant="secondary" className="flex-1" onClick={() => navigate('/lobby')}>返回大厅</Button>
+                <Button type="submit" loading={fetching} className="flex-1">{fetching ? '验证中...' : '进入房间'}</Button>
               </div>
             </form>
             <div className="mt-5 text-center">
@@ -423,7 +801,19 @@ export default function RoomPage() {
     onCancel: handleCancelTimer,
     onPause: handlePauseTimer,
     onResume: handleResumeTimer,
+    activity,
+    activityVisible,
+    taskId: selectedTaskId,
+    tasks: todayTasks,
+    onActivityChange: handleActivityChange,
+    onActivityVisibleChange: handleActivityVisibleChange,
+    onTaskChange: handleTaskChange,
+    onActivityBlur: handleActivityBlur,
+    activityDirty,
+    activitySaving,
   };
+
+  const inviteCandidates = friendsList.filter((f) => !(f.room && room && f.room.id === room.id));
 
   // ==================== 专注视图（全屏纯计时） ====================
   if (focusMode) {
@@ -451,111 +841,30 @@ export default function RoomPage() {
         </div>
 
         <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-4 pb-10 pt-4">
-          <p className="mb-6 flex items-center gap-2 text-xs text-ink-400">
+          <p className="mb-5 flex flex-wrap items-center justify-center gap-2 text-xs text-ink-400">
             <span className={cx('h-1.5 w-1.5 rounded-full', connected ? 'bg-brand-500' : 'bg-amber-400')} />
             {connected ? '同屋的小伙伴也在各自专注' : '连接断开，正在重连...'}
             <span className="text-ink-200">·</span>
             房间里还有 {Math.max(0, members.length - 1)} 人
+            {wakeState === 'active' && (
+              <>
+                <span className="text-ink-200">·</span>
+                <span className="inline-flex items-center gap-1 text-brand-700"><Icon name="eye" className="h-3 w-3" />屏幕常亮中</span>
+              </>
+            )}
           </p>
           <div className="w-full max-w-md animate-slide-up">
             <Timer {...timerProps} large />
           </div>
-          <p className="mt-7 text-xs text-ink-300">按 Esc 或点击右上角可返回房间</p>
+          <p className="mt-6 text-xs text-ink-300">按 Esc 或点击右上角可返回房间</p>
         </div>
       </div>
     );
   }
 
-  return (
-    <div className="min-h-screen pb-10">
-      {/* 顶部导航 */}
-      <nav className="sticky top-0 z-30 border-b border-ink-200/60 bg-paper/85 backdrop-blur-xl">
-        <div className="mx-auto flex h-16 max-w-[1400px] items-center justify-between gap-3 px-4">
-          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-            <button
-              type="button"
-              onClick={handleLeave}
-              className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl border border-ink-200 bg-white text-ink-500 transition hover:bg-ink-50 hover:text-ink-800"
-              title="离开房间"
-              aria-label="离开房间"
-            >
-              <Icon name="arrowLeft" className="h-[18px] w-[18px]" />
-            </button>
-            <span className={cx(
-              'hidden h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl sm:flex',
-              room.has_password ? 'bg-amber-50 text-amber-700' : room.is_private ? 'bg-violet-50 text-violet-700' : 'bg-brand-50 text-brand-700'
-            )}>
-              <Icon name={room.has_password ? 'key' : room.is_private ? 'lock' : 'bookOpen'} className="h-[18px] w-[18px]" />
-            </span>
-            <h1 className="truncate text-[15px] font-bold tracking-tight text-ink-900 sm:text-base max-w-[120px] sm:max-w-[220px]">{room.name}</h1>
-            <RoomTypeBadge room={room} className="hidden flex-shrink-0 md:inline-flex" />
-            {!connected && (
-              <Badge tone="rose" className="flex-shrink-0 animate-pulse">
-                <Icon name="wifiOff" className="h-3 w-3" />
-                重连中
-              </Badge>
-            )}
-          </div>
-
-          <div className="flex flex-shrink-0 items-center gap-1.5">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setFocusMode(true)}
-              className="px-2.5"
-              title="进入专注视图：隐藏侧栏，只留下计时器（Esc 退出）"
-            >
-              <Icon name="maximize" className="h-4 w-4" />
-              <span className="hidden md:inline">专注视图</span>
-            </Button>
-            <button
-              type="button"
-              onClick={handleToggleDnd}
-              className={cx(
-                'inline-flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition',
-                dnd
-                  ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                  : 'border-ink-200 bg-white text-ink-600 hover:bg-ink-50'
-              )}
-              title="勿扰模式只对你生效：开启后聊天区收起且不弹提醒，消息仍会保留，点击即可查看"
-            >
-              <Icon name={dnd ? 'bellOff' : 'bell'} className="h-4 w-4" />
-              <span className="hidden lg:inline">
-                {dnd ? '勿扰中' : '勿扰'}
-              </span>
-              {dnd && !dndExpanded && dndUnread > 0 && (
-                <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold leading-none text-white">
-                  {dndUnread > 99 ? '99+' : dndUnread}
-                </span>
-              )}
-            </button>
-            <WhiteNoise />
-            <span className="mx-0.5 hidden h-5 w-px bg-ink-200 sm:block" />
-            <button
-              type="button"
-              onClick={handleGoHome}
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-ink-500 transition hover:border-ink-200 hover:bg-white"
-              title="返回个人主页"
-              aria-label="返回个人主页"
-            >
-              <Icon name="home" className="h-[18px] w-[18px]" />
-            </button>
-            {isCreator && (
-              <button
-                type="button"
-                onClick={handleDeleteRoom}
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-rose-400 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
-                title="删除房间"
-                aria-label="删除房间"
-              >
-                <Icon name="trash" className="h-[18px] w-[18px]" />
-              </button>
-            )}
-          </div>
-        </div>
-      </nav>
-
-      {/* 顶部提示条（socket 错误 / 计时阶段提示） */}
+  // ==================== 离开 / 删除 / 重置 弹窗 ====================
+  const dialogs = (
+    <>
       {error && (
         <div className="fixed left-1/2 top-20 z-40 w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 animate-slide-up">
           <div className={cx('flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-sm font-medium shadow-lift', errorTone)}>
@@ -565,7 +874,6 @@ export default function RoomPage() {
         </div>
       )}
 
-      {/* 离开确认弹窗 */}
       <Modal
         open={showLeaveConfirm}
         onClose={handleCancelLeave}
@@ -599,7 +907,6 @@ export default function RoomPage() {
         )}
       </Modal>
 
-      {/* 删除房间确认弹窗 */}
       <ConfirmDialog
         open={showDeleteConfirm}
         title="删除房间"
@@ -610,17 +917,249 @@ export default function RoomPage() {
         onCancel={() => { if (!deleting) setShowDeleteConfirm(false); }}
       />
 
-      <main className="mx-auto max-w-[1400px] px-4 py-5 sm:py-6">
-        <div className="grid gap-5 lg:grid-cols-12">
-          {/* 左列：计时器 + 成员 */}
-          <div className="space-y-5 lg:col-span-3">
-            <Timer {...timerProps} />
-            <MemberList members={members} />
-          </div>
+      <ConfirmDialog
+        open={Boolean(resetConfirm)}
+        title={resetConfirm === 'code' ? '重置房间码' : '重置邀请链接'}
+        description={
+          resetConfirm === 'code'
+            ? '重置后旧房间码立即失效，已经在大厅里的朋友需要用新房间码才能找到这间房。确定重置吗？'
+            : '重置后旧的房主免密邀请链接立即失效，已经发出去的旧链接将无法再进入房间。确定重置吗？'
+        }
+        confirmText="确认重置"
+        tone="primary"
+        onConfirm={executeReset}
+        onCancel={() => setResetConfirm(null)}
+      />
 
-          {/* 中列：聊天 */}
-          <div className="lg:col-span-6">
-            <div className="h-[62vh] min-h-[420px] lg:h-[calc(100vh-7.5rem)] lg:min-h-[520px]">
+      {/* 移动端「更多」 */}
+      <Modal open={moreOpen} onClose={() => setMoreOpen(false)} title="更多操作" maxWidth="max-w-sm">
+        <div className="space-y-2">
+          <button type="button" onClick={() => { setMoreOpen(false); setFocusMode(true); }} className="flex w-full items-center gap-3 rounded-xl border border-ink-200/70 bg-white px-4 py-3 text-left text-sm font-medium text-ink-700 transition hover:bg-cream">
+            <Icon name="maximize" className="h-4 w-4 text-brand-700" />进入专注视图
+          </button>
+          <button type="button" onClick={() => { setMoreOpen(false); openInviteModal(); }} className="flex w-full items-center gap-3 rounded-xl border border-ink-200/70 bg-white px-4 py-3 text-left text-sm font-medium text-ink-700 transition hover:bg-cream">
+            <Icon name="users" className="h-4 w-4 text-brand-700" />邀请好友进房间
+          </button>
+          <button type="button" onClick={() => { setMoreOpen(false); handleGoHome(); }} className="flex w-full items-center gap-3 rounded-xl border border-ink-200/70 bg-white px-4 py-3 text-left text-sm font-medium text-ink-700 transition hover:bg-cream">
+            <Icon name="home" className="h-4 w-4 text-brand-700" />返回个人主页
+          </button>
+          <button type="button" onClick={() => { setMoreOpen(false); handleLeave(); }} className="flex w-full items-center gap-3 rounded-xl border border-rose-200/70 bg-white px-4 py-3 text-left text-sm font-medium text-rose-600 transition hover:bg-rose-50">
+            <Icon name="logOut" className="h-4 w-4" />离开房间
+          </button>
+          {isCreator && (
+            <button type="button" onClick={() => { setMoreOpen(false); handleDeleteRoom(); }} className="flex w-full items-center gap-3 rounded-xl border border-rose-200/70 bg-white px-4 py-3 text-left text-sm font-medium text-rose-600 transition hover:bg-rose-50">
+              <Icon name="trash" className="h-4 w-4" />删除房间
+            </button>
+          )}
+        </div>
+      </Modal>
+
+      {/* 邀请好友 */}
+      <Modal
+        open={inviteOpen}
+        onClose={() => { if (!inviteSending) setInviteOpen(false); }}
+        title="邀请好友进房间"
+        description={`邀请好友进入「${room.name}」，邀请 7 天内有效`}
+        maxWidth="max-w-md"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setInviteOpen(false)} disabled={inviteSending}>取消</Button>
+            <Button onClick={handleSendRoomInvite} loading={inviteSending} disabled={!inviteSelected}>发送邀请</Button>
+          </>
+        }
+      >
+        {friendsLoading ? (
+          <p className="py-6 text-center text-sm text-ink-400">正在加载好友列表...</p>
+        ) : inviteCandidates.length === 0 ? (
+          <p className="rounded-xl bg-cream px-4 py-5 text-center text-sm leading-relaxed text-ink-400">
+            还没有可邀请的好友。先去「好友」页添加好友，再回来邀请 TA 一起自习吧。
+          </p>
+        ) : (
+          <>
+            <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5 touch-scroll">
+              {inviteCandidates.map((f) => {
+                const active = inviteSelected?.userId === f.userId;
+                const sent = sentInviteIds.includes(f.userId);
+                return (
+                  <button
+                    key={f.userId}
+                    type="button"
+                    onClick={() => setInviteSelected(f)}
+                    className={cx(
+                      'flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition',
+                      active ? 'border-brand-300 bg-brand-50/70 ring-2 ring-brand-500/15' : 'border-ink-200/70 bg-white hover:bg-cream'
+                    )}
+                  >
+                    <Avatar nickname={f.nickname} size="sm" className="ring-0" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium text-ink-800">{f.nickname}</span>
+                      <span className="block truncate text-[11px] text-ink-400">
+                        {f.status === 'focusing' ? '专注中' : f.status === 'resting' ? '休息中' : f.status === 'offline' ? '离线' : '在线'}
+                        {sent ? ' · 已发送邀请' : ''}
+                      </span>
+                    </span>
+                    {active && <Icon name="checkCircle" className="h-4 w-4 flex-shrink-0 text-brand-700" />}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-4">
+              <Input
+                label="留言（可选）"
+                value={inviteMsg}
+                onChange={(e) => setInviteMsg(e.target.value)}
+                placeholder="一起来这间自习室专注吧"
+                maxLength={100}
+              />
+            </div>
+            <p className="mt-3 text-[11px] leading-relaxed text-ink-400">
+              {room.has_password
+                ? (isCreator ? '你是房主，你发出的邀请免密，对方接受后可直接进入。' : '这是密码房，你发出的邀请对方接受时需要输入房间密码。')
+                : '这是公开房，对方接受邀请后可直接进入。'}
+            </p>
+          </>
+        )}
+      </Modal>
+    </>
+  );
+
+  return (
+    <>
+      {/* ==================== 移动端布局（< md）：顶部紧凑栏 + 上半屏计时器 + 下半屏 3 Tab ==================== */}
+      <div className="flex h-dvh flex-col overflow-hidden bg-paper md:hidden">
+        <header className="flex h-14 flex-shrink-0 items-center justify-between gap-2 border-b border-ink-200/60 bg-paper/95 px-3 backdrop-blur-xl">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={handleLeave}
+              className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl border border-ink-200 bg-white text-ink-500 transition active:bg-ink-50"
+              title="离开房间"
+              aria-label="离开房间"
+            >
+              <Icon name="arrowLeft" className="h-[18px] w-[18px]" />
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <h1 className="truncate text-[15px] font-bold tracking-tight text-ink-900">{room.name}</h1>
+                {!connected && <span className="h-1.5 w-1.5 flex-shrink-0 animate-pulse rounded-full bg-rose-500" title="重连中" />}
+              </div>
+              <button
+                type="button"
+                onClick={() => handleCopy(room.room_code, '房间码', 'code')}
+                className="mt-0.5 inline-flex items-center gap-1 font-mono text-[10px] font-semibold tracking-[0.14em] text-brand-700"
+              >
+                <Icon name="key" className="h-3 w-3" />
+                {room.room_code}
+                <span className="font-sans font-normal tracking-normal text-ink-300">{copiedKey === 'code' ? '已复制' : '复制'}</span>
+              </button>
+            </div>
+          </div>
+          <div className="flex flex-shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={handleToggleDnd}
+              className={cx(
+                'relative flex h-10 w-10 items-center justify-center rounded-xl border transition',
+                dnd ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-ink-200 bg-white text-ink-500'
+              )}
+              title="勿扰模式：收起聊天区，新消息不打扰你"
+              aria-label="勿扰模式"
+            >
+              <Icon name={dnd ? 'bellOff' : 'bell'} className="h-[18px] w-[18px]" />
+              {dnd && !dndExpanded && dndUnread > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold leading-none text-white">
+                  {dndUnread > 99 ? '99+' : dndUnread}
+                </span>
+              )}
+            </button>
+            <WhiteNoise />
+            <button
+              type="button"
+              onClick={() => setMoreOpen(true)}
+              className="flex h-10 w-10 items-center justify-center rounded-xl border border-ink-200 bg-white text-ink-500 transition active:bg-ink-50"
+              title="更多操作"
+              aria-label="更多操作"
+            >
+              <Icon name="more" className="h-[18px] w-[18px]" />
+            </button>
+          </div>
+        </header>
+
+        {/* 上半屏固定：计时器 + 正在做什么 */}
+        <div className="flex-shrink-0 px-3 pt-3">
+          <div className="max-h-[58dvh] overflow-y-auto pb-1 touch-scroll">
+            <Timer {...timerProps} />
+          </div>
+        </div>
+
+        {/* 下半屏：3 Tab */}
+        <div className="flex min-h-0 flex-1 flex-col">
+          {mobileTab === 'timer' && (
+            <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3 touch-scroll">
+              <div className="surface p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ink-800">
+                    <Icon name="checkCircle" className="h-4 w-4 text-brand-700" />今日任务
+                  </h3>
+                  <span className="text-[11px] text-ink-400">点一下就能带到「正在做什么」</span>
+                </div>
+                {todayTasks.length === 0 ? (
+                  <p className="mt-3 rounded-xl bg-cream px-3 py-3 text-center text-xs leading-relaxed text-ink-400">
+                    今天还没有学习计划任务，可以直接在上方自由填写正在做什么，或回主页添加今日任务。
+                  </p>
+                ) : (
+                  <div className="mt-2.5 space-y-1">
+                    {todayTasks.map((t) => {
+                      const active = selectedTaskId === String(t.id);
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => handleTaskChange(String(t.id))}
+                          className={cx(
+                            'flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition',
+                            active ? 'border-brand-300 bg-brand-50/70' : 'border-transparent hover:bg-cream'
+                          )}
+                        >
+                          <span className={cx(
+                            'flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full border',
+                            t.status === 'done' ? 'border-brand-600 bg-brand-600 text-white' : active ? 'border-brand-600 text-brand-700' : 'border-ink-300 text-transparent'
+                          )}>
+                            <Icon name="check" className="h-3 w-3" />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className={cx('block truncate text-sm', t.status === 'done' ? 'text-ink-400 line-through' : active ? 'font-medium text-brand-800' : 'text-ink-700')}>{t.title}</span>
+                            <span className="mt-0.5 block text-[11px] text-ink-400">
+                              {t.subject ? `${t.subject} · ` : ''}{t.estimatedMinutes > 0 ? `预计 ${t.estimatedMinutes} 分钟` : '未设预计时长'}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+              <div className="mt-3 rounded-2xl border border-ink-200/70 bg-cream/60 px-4 py-3 text-xs leading-relaxed text-ink-400">
+                <p className="flex items-start gap-1.5">
+                  <Icon name="timer" className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-brand-700" />
+                  每个人一套独立计时，按自己的节奏开始、暂停和结束，互不影响。
+                </p>
+                {wakeState !== 'unsupported' && (
+                  <p className="mt-2 flex items-start gap-1.5">
+                    <Icon name="eye" className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-brand-700" />
+                    {wakeState === 'active'
+                      ? '正在专注：已为你保持屏幕常亮。'
+                      : wakeState === 'denied'
+                      ? '当前浏览器没有允许屏幕常亮，计时和提醒仍会正常工作。'
+                      : '开始专注后会自动尝试保持屏幕常亮（需浏览器支持，且页面保持可见）。'}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {mobileTab === 'chat' && (
+            <div className="min-h-0 flex-1 px-3 py-3">
               <ChatBox
                 messages={messages}
                 onSend={handleSendMessage}
@@ -631,46 +1170,198 @@ export default function RoomPage() {
                 onCollapseDnd={handleCollapseDnd}
               />
             </div>
+          )}
+
+          {mobileTab === 'room' && (
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3 touch-scroll">
+              <MemberList members={members} />
+              <Leaderboard leaderboard={leaderboard} />
+              <RoomInfoPanel
+                room={room}
+                members={members}
+                isCreator={isCreator}
+                copiedKey={copiedKey}
+                onCopy={handleCopy}
+                onInviteFriend={openInviteModal}
+                onReset={setResetConfirm}
+              />
+            </div>
+          )}
+        </div>
+
+        {/* 底部 3 Tab */}
+        <nav className="flex-shrink-0 border-t border-ink-200/70 bg-paper/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl">
+          <div className="grid grid-cols-3">
+            {[
+              { key: 'timer', label: '计时', icon: 'timer' },
+              { key: 'chat', label: '聊天', icon: 'message', badge: chatUnread + (dnd && !dndExpanded ? 0 : 0) },
+              { key: 'room', label: '房间', icon: 'users' },
+            ].map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setMobileTab(tab.key)}
+                className={cx(
+                  'relative flex min-h-[54px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition',
+                  mobileTab === tab.key ? 'text-brand-800' : 'text-ink-400 active:bg-ink-100/50'
+                )}
+              >
+                <span className="relative">
+                  <Icon name={tab.icon} className="h-5 w-5" />
+                  {tab.key === 'chat' && (chatUnread > 0 || (dnd && !dndExpanded && dndUnread > 0)) && (
+                    <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold leading-none text-white">
+                      {(dnd && !dndExpanded ? dndUnread : chatUnread) > 99 ? '99+' : (dnd && !dndExpanded ? dndUnread : chatUnread)}
+                    </span>
+                  )}
+                </span>
+                {tab.label}
+                {mobileTab === tab.key && <span className="absolute bottom-1 h-1 w-6 rounded-full bg-brand-700" />}
+              </button>
+            ))}
           </div>
+        </nav>
+      </div>
 
-          {/* 右列：排行榜 + 房间信息 */}
-          <div className="space-y-5 lg:col-span-3">
-            <Leaderboard leaderboard={leaderboard} />
+      {/* ==================== 桌面端布局（>= md）：顶部导航 + 三栏 ==================== */}
+      <div className="hidden min-h-screen pb-10 md:block">
+        <nav className="sticky top-0 z-30 border-b border-ink-200/60 bg-paper/85 backdrop-blur-xl">
+          <div className="mx-auto flex h-16 max-w-[1400px] items-center justify-between gap-3 px-4">
+            <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+              <button
+                type="button"
+                onClick={handleLeave}
+                className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl border border-ink-200 bg-white text-ink-500 transition hover:bg-ink-50 hover:text-ink-800"
+                title="离开房间"
+                aria-label="离开房间"
+              >
+                <Icon name="arrowLeft" className="h-[18px] w-[18px]" />
+              </button>
+              <span className={cx(
+                'flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl',
+                room.has_password ? 'bg-amber-50 text-amber-700' : 'bg-brand-50 text-brand-700'
+              )}>
+                <Icon name={room.has_password ? 'key' : 'bookOpen'} className="h-[18px] w-[18px]" />
+              </span>
+              <h1 className="truncate text-base font-bold tracking-tight text-ink-900 max-w-[220px]">{room.name}</h1>
+              <button
+                type="button"
+                onClick={() => handleCopy(room.room_code, '房间码', 'code')}
+                className="hidden items-center gap-1 rounded-lg bg-cream px-2 py-1 font-mono text-[11px] font-semibold tracking-[0.14em] text-brand-800 transition hover:bg-brand-50 lg:inline-flex"
+                title="复制房间码"
+              >
+                <Icon name="key" className="h-3 w-3" />{room.room_code}
+              </button>
+              <RoomTypeBadge room={room} className="hidden flex-shrink-0 md:inline-flex" />
+              {!connected && (
+                <Badge tone="rose" className="flex-shrink-0 animate-pulse">
+                  <Icon name="wifiOff" className="h-3 w-3" />重连中
+                </Badge>
+              )}
+              {wakeState === 'active' && (
+                <Badge tone="green" className="hidden flex-shrink-0 lg:inline-flex">
+                  <Icon name="eye" className="h-3 w-3" />屏幕常亮
+                </Badge>
+              )}
+            </div>
 
-            <div className="surface p-5">
-              <h3 className="mb-4 flex items-center gap-2 text-sm font-semibold text-ink-700">
-                <Icon name="info" className="h-4 w-4 text-brand-700" />
-                房间信息
-              </h3>
-              <div className="space-y-3 text-sm">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-ink-400">创建者</span>
-                  <span className="flex min-w-0 items-center gap-2 font-medium text-ink-800">
-                    <Avatar nickname={room.creator_nickname} size="xs" className="ring-0" />
-                    <span className="truncate">{room.creator_nickname}</span>
+            <div className="flex flex-shrink-0 items-center gap-1.5">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setFocusMode(true)}
+                className="px-2.5"
+                title="进入专注视图：隐藏侧栏，只留下计时器（Esc 退出）"
+              >
+                <Icon name="maximize" className="h-4 w-4" />
+                <span className="hidden lg:inline">专注视图</span>
+              </Button>
+              <button
+                type="button"
+                onClick={handleToggleDnd}
+                className={cx(
+                  'inline-flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition',
+                  dnd
+                    ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                    : 'border-ink-200 bg-white text-ink-600 hover:bg-ink-50'
+                )}
+                title="勿扰模式只对你生效：开启后聊天区收起且不弹提醒，消息仍会保留，点击即可查看"
+              >
+                <Icon name={dnd ? 'bellOff' : 'bell'} className="h-4 w-4" />
+                <span className="hidden lg:inline">{dnd ? '勿扰中' : '勿扰'}</span>
+                {dnd && !dndExpanded && dndUnread > 0 && (
+                  <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold leading-none text-white">
+                    {dndUnread > 99 ? '99+' : dndUnread}
                   </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-ink-400">房间人数</span>
-                  <span className="font-medium text-ink-800 tabular-nums">{members.length} / 8</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-ink-400">房间类型</span>
-                  <RoomTypeBadge room={room} />
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-ink-400">计时方式</span>
-                  <span className="font-medium text-ink-800">各自独立</span>
-                </div>
-              </div>
-              <div className="mt-4 rounded-xl bg-cream/70 px-3.5 py-3 text-xs leading-relaxed text-ink-400">
-                这里不是统一作息的教室：每个人按自己的节奏开始、暂停和结束，互不影响。
-              </div>
+                )}
+              </button>
+              <WhiteNoise />
+              <span className="mx-0.5 hidden h-5 w-px bg-ink-200 sm:block" />
+              <button
+                type="button"
+                onClick={handleGoHome}
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-ink-500 transition hover:border-ink-200 hover:bg-white"
+                title="返回个人主页"
+                aria-label="返回个人主页"
+              >
+                <Icon name="home" className="h-[18px] w-[18px]" />
+              </button>
+              {isCreator && (
+                <button
+                  type="button"
+                  onClick={handleDeleteRoom}
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-rose-400 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                  title="删除房间"
+                  aria-label="删除房间"
+                >
+                  <Icon name="trash" className="h-[18px] w-[18px]" />
+                </button>
+              )}
             </div>
           </div>
-        </div>
-      </main>
-    </div>
+        </nav>
+
+        <main className="mx-auto max-w-[1400px] px-4 py-5 sm:py-6">
+          <div className="grid gap-5 lg:grid-cols-12">
+            {/* 左列：计时器 + 成员 */}
+            <div className="space-y-5 lg:col-span-3">
+              <Timer {...timerProps} />
+              <MemberList members={members} />
+            </div>
+
+            {/* 中列：聊天 */}
+            <div className="lg:col-span-6">
+              <div className="h-[62vh] min-h-[420px] lg:h-[calc(100vh-7.5rem)] lg:min-h-[520px]">
+                <ChatBox
+                  messages={messages}
+                  onSend={handleSendMessage}
+                  dnd={dnd}
+                  dndExpanded={dndExpanded}
+                  unreadCount={dndUnread}
+                  onExpandDnd={handleExpandDnd}
+                  onCollapseDnd={handleCollapseDnd}
+                />
+              </div>
+            </div>
+
+            {/* 右列：排行榜 + 房间信息与邀请 */}
+            <div className="space-y-5 lg:col-span-3">
+              <Leaderboard leaderboard={leaderboard} />
+              <RoomInfoPanel
+                room={room}
+                members={members}
+                isCreator={isCreator}
+                copiedKey={copiedKey}
+                onCopy={handleCopy}
+                onInviteFriend={openInviteModal}
+                onReset={setResetConfirm}
+              />
+            </div>
+          </div>
+        </main>
+      </div>
+
+      {dialogs}
+    </>
   );
 }
 

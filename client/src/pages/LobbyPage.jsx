@@ -4,9 +4,10 @@ import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import api from '../services/api';
 import AppHeader from '../components/AppHeader';
+import BottomNav from '../components/BottomNav';
 import Icon, { cx } from '../components/Icon';
 import {
-  Avatar, Badge, Button, ConfirmDialog, EmptyState, Input, Modal, RoomTypeBadge, Skeleton, Toggle,
+  Avatar, Badge, Button, ConfirmDialog, EmptyState, Input, Modal, RoomTypeBadge, Skeleton,
 } from '../components/ui';
 import { useToast } from '../components/Toast';
 
@@ -51,10 +52,14 @@ export default function LobbyPage() {
 
   const [showCreate, setShowCreate] = useState(false);
   const [roomName, setRoomName] = useState('');
-  const [isPrivate, setIsPrivate] = useState(false);
+  const [roomMode, setRoomMode] = useState('public');
   const [roomPassword, setRoomPassword] = useState('');
   const [createError, setCreateError] = useState('');
   const [creating, setCreating] = useState(false);
+
+  const [codeInput, setCodeInput] = useState('');
+  const [codeJoining, setCodeJoining] = useState(false);
+  const [copiedCodeId, setCopiedCodeId] = useState(null);
 
   const [joinTarget, setJoinTarget] = useState(null);
   const [joinPassword, setJoinPassword] = useState('');
@@ -118,28 +123,71 @@ export default function LobbyPage() {
     };
   }, [connected, getSocket]);
 
-  // 创建房间
+  // 创建房间：只保留「公开房」与「密码房」两种
   const handleCreate = async (e) => {
     e.preventDefault();
     setCreateError('');
     if (!roomName.trim()) return setCreateError('请输入房间名称');
+    if (roomMode === 'password' && roomPassword.trim().length < 3) {
+      return setCreateError('密码房需要设置至少 3 位密码');
+    }
 
     setCreating(true);
     try {
-      const body = { name: roomName.trim(), is_private: isPrivate };
-      if (isPrivate && roomPassword.trim()) {
-        body.password = roomPassword.trim();
-      }
+      const body = { name: roomName.trim(), is_private: roomMode === 'password' };
+      if (roomMode === 'password') body.password = roomPassword.trim();
       const res = await api.post('/rooms', body);
       setShowCreate(false);
       setRoomName('');
-      setIsPrivate(false);
+      setRoomMode('public');
       setRoomPassword('');
       navigate(`/room/${res.data.room.id}`, { state: { roomData: res.data.room } });
     } catch (err) {
       setCreateError(err.response?.data?.error || '创建失败');
     } finally {
       setCreating(false);
+    }
+  };
+
+  // 输入 6 位房间码快速找到房间并加入
+  const handleCodeJoin = async (e) => {
+    e?.preventDefault();
+    const code = codeInput.trim().toUpperCase();
+    if (code.length !== 6) {
+      toast.error('请输入 6 位房间码');
+      return;
+    }
+    setCodeJoining(true);
+    try {
+      const res = await api.get(`/rooms/code/${encodeURIComponent(code)}`);
+      const room = res.data.room;
+      setCodeInput('');
+      if (res.data.alreadyMember) {
+        navigate(`/room/${room.id}`);
+      } else {
+        handleRoomClick(room);
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.error || '房间码无效或房间已关闭');
+    } finally {
+      setCodeJoining(false);
+    }
+  };
+
+  const handleCopyCode = async (e, room) => {
+    e.stopPropagation();
+    try {
+      if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(room.room_code);
+      else {
+        const ta = document.createElement('textarea');
+        ta.value = room.room_code; ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
+      }
+      setCopiedCodeId(room.id);
+      toast.success(`房间码 ${room.room_code} 已复制`);
+      setTimeout(() => setCopiedCodeId((cur) => (cur === room.id ? null : cur)), 1800);
+    } catch (err) {
+      toast.error('复制失败，请手动记下房间码');
     }
   };
 
@@ -306,9 +354,12 @@ export default function LobbyPage() {
   const filteredRooms = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return rooms.filter((room) => {
-      if (q && !room.name.toLowerCase().includes(q) && !(room.creator_nickname || '').toLowerCase().includes(q)) return false;
+      const matchText = room.name.toLowerCase().includes(q)
+        || (room.creator_nickname || '').toLowerCase().includes(q)
+        || (room.room_code || '').toLowerCase().includes(q);
+      if (q && !matchText) return false;
       if (filter === 'open' && room.member_count >= 8) return false;
-      if (filter === 'public' && (room.is_private || room.has_password)) return false;
+      if (filter === 'public' && room.has_password) return false;
       if (filter === 'password' && !room.has_password) return false;
       return true;
     });
@@ -317,18 +368,19 @@ export default function LobbyPage() {
   const filterCounts = useMemo(() => ({
     all: rooms.length,
     open: rooms.filter((r) => r.member_count < 8).length,
-    public: rooms.filter((r) => !r.is_private && !r.has_password).length,
+    public: rooms.filter((r) => !r.has_password).length,
     password: rooms.filter((r) => r.has_password).length,
   }), [rooms]);
 
   const openCreateModal = () => {
     setCreateError('');
     setRoomPassword('');
+    setRoomMode('public');
     setShowCreate(true);
   };
 
   return (
-    <div className="min-h-screen pb-20">
+    <div className="min-h-screen pb-24 md:pb-20">
       <AppHeader active="lobby" onAdmin={isAdmin ? handleOpenAdmin : undefined} />
 
       <main className="mx-auto max-w-6xl px-4 pt-8 sm:px-6 sm:pt-10">
@@ -350,26 +402,47 @@ export default function LobbyPage() {
           </Button>
         </div>
 
-        {/* 搜索与筛选 */}
-        <div className="surface mt-7 flex flex-col gap-3 p-3.5 sm:flex-row sm:items-center">
-          <div className="flex-1">
-            <Input
-              icon="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索房间名称或创建者..."
-              inputClassName="py-2"
-              aria-label="搜索房间"
-            />
+        {/* 搜索、房间码快速加入与筛选 */}
+        <div className="surface mt-7 p-3.5">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+            <div className="flex-1">
+              <Input
+                icon="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="搜索房间名称、创建者或房间码..."
+                inputClassName="py-2"
+                aria-label="搜索房间"
+              />
+            </div>
+            <form onSubmit={handleCodeJoin} className="flex items-center gap-2 lg:w-[300px]">
+              <div className="relative flex-1">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-400">
+                  <Icon name="key" className="h-4 w-4" />
+                </span>
+                <input
+                  type="text"
+                  value={codeInput}
+                  onChange={(e) => setCodeInput(e.target.value.toUpperCase())}
+                  placeholder="输入 6 位房间码"
+                  maxLength={6}
+                  aria-label="房间码"
+                  className="h-[38px] w-full rounded-xl border border-ink-200 bg-white pl-9 pr-3 font-mono text-sm uppercase tracking-[0.18em] text-ink-800 placeholder:font-sans placeholder:tracking-normal placeholder:text-ink-300 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/10"
+                />
+              </div>
+              <Button type="submit" variant="secondary" size="sm" loading={codeJoining} className="h-[38px] flex-shrink-0 px-3 sm:h-[38px]">
+                进入
+              </Button>
+            </form>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
             {FILTERS.map((f) => (
               <button
                 key={f.key}
                 type="button"
                 onClick={() => setFilter(f.key)}
                 className={cx(
-                  'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition',
+                  'inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition',
                   filter === f.key
                     ? 'bg-brand-700 text-cream shadow-sm'
                     : 'bg-cream text-ink-500 hover:bg-ink-100'
@@ -434,9 +507,20 @@ export default function LobbyPage() {
                     <h3 className="mt-4 truncate text-[17px] font-semibold tracking-tight text-ink-900 transition group-hover:text-brand-700">
                       {room.name}
                     </h3>
-                    <div className="mt-2 flex items-center gap-2 text-xs text-ink-400">
-                      <Avatar nickname={room.creator_nickname} size="xs" className="ring-0" />
-                      <span className="truncate">创建者 {room.creator_nickname}</span>
+                    <div className="mt-2 flex items-center justify-between gap-2 text-xs text-ink-400">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Avatar nickname={room.creator_nickname} size="xs" className="ring-0" />
+                        <span className="truncate">创建者 {room.creator_nickname}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => handleCopyCode(e, room)}
+                        title="复制房间码，发给朋友在大厅输入即可快速找到这间房"
+                        className="inline-flex flex-shrink-0 items-center gap-1 rounded-lg bg-cream px-2 py-1 font-mono text-[11px] font-semibold tracking-[0.12em] text-brand-800 transition hover:bg-brand-50"
+                      >
+                        <Icon name={copiedCodeId === room.id ? 'check' : 'key'} className="h-3 w-3" />
+                        {room.room_code}
+                      </button>
                     </div>
 
                     <div className="mt-5">
@@ -502,6 +586,8 @@ export default function LobbyPage() {
         )}
       </main>
 
+      <BottomNav active="lobby" />
+
       {/* ====== 创建房间弹窗 ====== */}
       <Modal
         open={showCreate}
@@ -534,23 +620,55 @@ export default function LobbyPage() {
             autoFocus
             icon="bookOpen"
           />
-          <Toggle
-            checked={isPrivate}
-            onChange={setIsPrivate}
-            label="设为私密房间"
-            description={isPrivate && !roomPassword.trim() ? '不设密码时，仅创建者和管理员可以进入' : '不出现在公开列表中，但可通过邀请链接进入'}
-          />
-          {isPrivate && (
+          <div>
+            <span className="mb-1.5 block text-sm font-medium text-ink-700">房间类型</span>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => { setRoomMode('public'); setRoomPassword(''); }}
+                className={cx(
+                  'flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-left transition',
+                  roomMode === 'public' ? 'border-brand-300 bg-brand-50/70 ring-2 ring-brand-500/15' : 'border-ink-200 bg-white hover:border-ink-300'
+                )}
+              >
+                <Icon name="globe" className={cx('mt-0.5 h-4 w-4 flex-shrink-0', roomMode === 'public' ? 'text-brand-700' : 'text-ink-400')} />
+                <span>
+                  <span className="block text-sm font-medium text-ink-800">公开房</span>
+                  <span className="mt-0.5 block text-[11px] leading-snug text-ink-400">所有人可见，输入房间码或在大厅点击即可加入</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoomMode('password')}
+                className={cx(
+                  'flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-left transition',
+                  roomMode === 'password' ? 'border-amber-300 bg-amber-50/70 ring-2 ring-amber-500/15' : 'border-ink-200 bg-white hover:border-ink-300'
+                )}
+              >
+                <Icon name="key" className={cx('mt-0.5 h-4 w-4 flex-shrink-0', roomMode === 'password' ? 'text-amber-700' : 'text-ink-400')} />
+                <span>
+                  <span className="block text-sm font-medium text-ink-800">密码房</span>
+                  <span className="mt-0.5 block text-[11px] leading-snug text-ink-400">加入需要密码；房主邀请链接可免密进入</span>
+                </span>
+              </button>
+            </div>
+          </div>
+          {roomMode === 'password' && (
             <Input
-              label="房间密码（可选）"
+              label="房间密码"
               type="text"
               value={roomPassword}
               onChange={(e) => setRoomPassword(e.target.value)}
-              placeholder="输入 3 位以上密码，朋友可凭密码加入"
+              placeholder="至少 3 位密码"
               maxLength={20}
               icon="key"
-              hint="设密码后，拿到链接的朋友输入密码即可加入"
+              hint="公开房和密码房都会出现在大厅；密码房只有房主发出的邀请链接 / 邀请可免密进入"
             />
+          )}
+          {roomMode === 'public' && (
+            <p className="rounded-xl bg-cream px-3.5 py-2.5 text-xs leading-relaxed text-ink-400">
+              创建后会生成一个 6 位房间码，同一间房的所有成员都可以邀请好友，或直接把房间码发给朋友。
+            </p>
           )}
         </form>
       </Modal>

@@ -49,6 +49,9 @@ async function main() {
   const roomRoutes = require('./routes/rooms');
   const statsRoutes = require('./routes/stats');
   const adminRoutes = require('./routes/admin');
+  const friendsRoutes = require('./routes/friends');
+  const invitesRoutes = require('./routes/invites');
+  const plansRoutes = require('./routes/plans');
 
   const app = express();
   const server = http.createServer(app);
@@ -73,6 +76,9 @@ async function main() {
   app.use('/api/rooms', roomRoutes);
   app.use('/api/stats', statsRoutes);
   app.use('/api/admin', adminRoutes);
+  app.use('/api/friends', friendsRoutes);
+  app.use('/api/invites', invitesRoutes);
+  app.use('/api/plans', plansRoutes);
   app.get('/api/health', (req, res) => {
     res.json({ status: 'ok', db: true, timestamp: new Date().toISOString() });
   });

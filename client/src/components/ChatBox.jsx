@@ -89,7 +89,7 @@ export default function ChatBox({
       </div>
 
       {/* 消息列表 */}
-      <div ref={msgListRef} className="min-h-[240px] flex-1 space-y-3.5 overflow-y-auto p-4">
+      <div ref={msgListRef} className="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-4 touch-scroll">
         {messages.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center py-10 text-center">
             <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-cream text-ink-300">

@@ -1,4 +1,4 @@
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
 import { SocketProvider } from './context/SocketContext';
 import PwaInstallBanner from './components/PwaInstallBanner';
@@ -9,10 +9,13 @@ import RegisterPage from './pages/RegisterPage';
 import HomePage from './pages/HomePage';
 import LobbyPage from './pages/LobbyPage';
 import RoomPage from './pages/RoomPage';
+import FriendsPage from './pages/FriendsPage';
+import InviteJoinPage from './pages/InviteJoinPage';
+import { safeRedirect } from './utils/redirect';
 
 function PageLoader({ label = '正在打开自习室...' }) {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-paper">
+    <div className="flex min-h-[100dvh] items-center justify-center bg-paper">
       <div className="flex flex-col items-center text-center animate-fade-in">
         <LogoMark className="h-12 w-12" />
         <div className="mt-5 h-5 w-5 animate-spin rounded-full border-2 border-brand-600 border-t-transparent" />
@@ -22,13 +25,19 @@ function PageLoader({ label = '正在打开自习室...' }) {
   );
 }
 
-function PrivateRoute({ children }) {
+function PrivateRoute() {
   const { user, loading } = useAuth();
+  const location = useLocation();
   if (loading) return <PageLoader />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) {
+    const redirect = encodeURIComponent(location.pathname + location.search);
+    return <Navigate to={`/login?redirect=${redirect}`} replace />;
+  }
   return (
     <>
-      {children}
+      <SocketProvider>
+        <Outlet />
+      </SocketProvider>
       <PwaInstallBanner />
     </>
   );
@@ -36,8 +45,12 @@ function PrivateRoute({ children }) {
 
 function GuestRoute({ children }) {
   const { user, loading } = useAuth();
+  const location = useLocation();
   if (loading) return <PageLoader />;
-  if (user) return <Navigate to="/home" replace />;
+  if (user) {
+    const redirect = new URLSearchParams(location.search).get('redirect');
+    return <Navigate to={safeRedirect(redirect)} replace />;
+  }
   return (
     <>
       {children}
@@ -52,9 +65,15 @@ export default function App() {
       <Route path="/" element={<LandingPage />} />
       <Route path="/login" element={<GuestRoute><LoginPage /></GuestRoute>} />
       <Route path="/register" element={<GuestRoute><RegisterPage /></GuestRoute>} />
-      <Route path="/home" element={<PrivateRoute><HomePage /></PrivateRoute>} />
-      <Route path="/lobby" element={<PrivateRoute><SocketProvider><LobbyPage /></SocketProvider></PrivateRoute>} />
-      <Route path="/room/:roomId" element={<PrivateRoute><SocketProvider><RoomPage /></SocketProvider></PrivateRoute>} />
+
+      <Route element={<PrivateRoute />}>
+        <Route path="/home" element={<HomePage />} />
+        <Route path="/lobby" element={<LobbyPage />} />
+        <Route path="/friends" element={<FriendsPage />} />
+        <Route path="/invite/:token" element={<InviteJoinPage />} />
+        <Route path="/room/:roomId" element={<RoomPage />} />
+      </Route>
+
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

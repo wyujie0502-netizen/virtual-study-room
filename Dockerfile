@@ -25,6 +25,7 @@ COPY server/index.js server/db.js server/backup.js ./server/
 COPY server/middleware ./server/middleware
 COPY server/routes ./server/routes
 COPY server/socket ./server/socket
+COPY server/utils ./server/utils
 COPY server/scripts ./server/scripts
 
 # 前端构建产物（server/index.js 会从 ../client/dist 提供静态文件）

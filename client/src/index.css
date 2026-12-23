@@ -36,6 +36,15 @@
   select {
     @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50 focus-visible:ring-offset-2 focus-visible:ring-offset-paper;
   }
+
+  /* 移动端防止 iOS 聚焦自动放大：输入控件统一 16px */
+  @media (max-width: 767px) {
+    input,
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
+  }
 }
 
 @layer components {
@@ -97,6 +106,31 @@
 /* 番茄钟进度环 */
 .timer-ring {
   transition: stroke-dashoffset 1s linear;
+}
+
+/* 移动端弹窗底部按钮纵向铺满，触控更好点 */
+@media (max-width: 639px) {
+  .modal-footer {
+    flex-direction: column-reverse;
+  }
+  .modal-footer > button {
+    width: 100%;
+  }
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.h-dvh {
+  height: 100dvh;
+  min-height: 100dvh;
+}
+
+/* 移动端底部抽屉/弹窗滚动手感 */
+.touch-scroll {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 /* 尊重系统「减少动态效果」设置 */

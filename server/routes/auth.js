@@ -71,7 +71,7 @@ router.post('/register', registerLimiter, async (req, res) => {
   const password_hash = bcrypt.hashSync(password, 10);
   const result = await stmts.insertUser(nickname, password_hash, is_admin);
 
-  const user = { id: result.lastInsertRowid, nickname, is_admin };
+  const user = { id: result.lastInsertRowid, nickname, is_admin, friend_code: result.friend_code };
   const token = generateToken(user);
 
   res.status(201).json({ user, token });
@@ -98,7 +98,7 @@ router.post('/login', loginLimiter, async (req, res) => {
 
   const token = generateToken({ id: user.id, nickname: user.nickname, is_admin: user.is_admin });
   res.json({
-    user: { id: user.id, nickname: user.nickname, is_admin: user.is_admin },
+    user: { id: user.id, nickname: user.nickname, is_admin: user.is_admin, friend_code: user.friend_code },
     token,
   });
 });
@@ -113,3 +113,4 @@ router.get('/me', authMiddleware, async (req, res) => {
 });
 
 module.exports = router;
+module.exports.REGISTER_CODE = REGISTER_CODE;

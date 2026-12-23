@@ -25,13 +25,15 @@ export default function MemberList({ members }) {
       ) : (
         <div className="space-y-1">
           {members.map((m) => {
-            const status = STATUS_CONFIG[m.status] || STATUS_CONFIG.offline;
+            const effectiveStatus = m.isOnline === false ? 'offline' : (m.status || 'offline');
+            const status = STATUS_CONFIG[effectiveStatus] || STATUS_CONFIG.offline;
+            const showActivity = effectiveStatus === 'focusing' && m.activityVisible !== false && m.activity;
             return (
               <div
                 key={m.userId}
                 className={cx(
                   'flex items-center gap-3 rounded-xl px-2 py-2 transition',
-                  m.status === 'offline' ? 'opacity-55' : 'hover:bg-cream/70'
+                  effectiveStatus === 'offline' ? 'opacity-55' : 'hover:bg-cream/70'
                 )}
               >
                 <div className="relative flex-shrink-0">
@@ -40,9 +42,12 @@ export default function MemberList({ members }) {
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-ink-800">{m.nickname}</p>
-                  <p className={cx('mt-0.5 text-[11px]', status.text)}>{status.label}</p>
+                  <p className={cx('mt-0.5 truncate text-[11px]', status.text)} title={showActivity ? m.activity : undefined}>
+                    {status.label}
+                    {showActivity && <span className="text-ink-500"> · {m.activity}</span>}
+                  </p>
                 </div>
-                {m.status === 'focusing' && (
+                {effectiveStatus === 'focusing' && (
                   <span className="flex items-end gap-0.5" aria-hidden="true">
                     <span className="h-1.5 w-0.5 animate-pulse rounded-full bg-amber-400" />
                     <span className="h-2.5 w-0.5 animate-pulse rounded-full bg-amber-400" style={{ animationDelay: '150ms' }} />
