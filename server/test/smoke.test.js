@@ -1,5 +1,5 @@
 /**
- * 虚拟自习室 · v3 核心回归测试（无第三方测试框架）
+ * 虚拟自习室 · 全栈核心回归测试（无第三方测试框架）
  *
  * 用法：在 server 目录执行 `npm test`
  * 行为：自动用临时 SQLite 文件在 3199 端口启动一个独立服务进程，
@@ -377,6 +377,10 @@ async function main() {
     check(searchByNickname.status === 200 && searchByNickname.data.user?.id === u2.id, '按完整昵称精确搜索到用户');
     const searchPartial = await api(`/api/friends/search?q=${encodeURIComponent(u2.nickname.slice(0, 4))}`, { token: t1 });
     check(searchPartial.status === 200 && searchPartial.data.user === null, '昵称只支持完整精确匹配（模糊片段搜不到）');
+    const longNickname = `long_${suffix}_${'x'.repeat(8)}`;
+    const regLong = await api('/api/auth/register', { method: 'POST', body: { nickname: longNickname, password: 'pass1234', inviteCode } });
+    const searchLongNickname = await api(`/api/friends/search?q=${encodeURIComponent(longNickname)}`, { token: t1 });
+    check(longNickname.length === 20 && regLong.status === 201 && searchLongNickname.status === 200 && searchLongNickname.data.user?.id === regLong.data.user?.id, '20 字合法昵称也能按完整昵称精确搜索');
 
     const req12 = await api('/api/friends/requests', { method: 'POST', token: t1, body: { userId: u2.id, message: '一起复习' } });
     check(req12.status === 201 && req12.data.request?.id, 'u1 向 u2 发送好友申请（带备注）');
@@ -612,6 +616,46 @@ async function main() {
     const sessionsAfterFocus = await api('/api/stats/sessions', { token: t1 });
     const focusSession = sessionsAfterFocus.data.sessions.find((s) => s.taskId === focusTask.id);
     check(Boolean(focusSession) && focusSession.taskTitle === 'v5专注任务' && focusSession.subject === '408' && focusSession.activity === '408 图论', '专注记录写入 taskId / taskTitle / subject / activity');
+
+    const focusTaskBRes = await api('/api/plans/tasks', { method: 'POST', token: t1, body: { title: 'v5专注任务B', subject: '数学', estimatedMinutes: 30, planDate: today } });
+    const focusTaskB = focusTaskBRes.data.task;
+
+    // 暂停中结束：暂停前的 running 时长保留，暂停间隔不能计入 focus_sessions
+    const pausedStartP = waitFor(su1, 'timer:started');
+    su1.emit('timer:start', { mode: 'stopwatch', activity: '暂停结算测试', activityVisible: false, taskId: focusTask.id });
+    await pausedStartP;
+    await sleep(11000);
+    const pausedStopwatchTickP = waitFor(su1, 'timer:tick', (d) => d.phase === 'paused' && d.pausedReason === 'user');
+    su1.emit('timer:pause');
+    await pausedStopwatchTickP;
+    await sleep(3500);
+    const pausedStopP = waitFor(su1, 'timer:cancelled');
+    su1.emit('timer:stop');
+    await pausedStopP;
+    const sessionsAfterPaused = await api('/api/stats/sessions?limit=50', { token: t1 });
+    const pausedSession = sessionsAfterPaused.data.sessions.find((s) => s.activity === '暂停结算测试');
+    check(Boolean(pausedSession) && pausedSession.durationSeconds >= 10 && pausedSession.durationSeconds <= 13, '暂停后直接结束正计时不会把暂停间隔计入专注时长');
+
+    // 任务 A → 任务 B：切换点结算 A，后续时间单独归 B，不能把整段都归到最后一个任务
+    const splitStartP = waitFor(su1, 'timer:started');
+    su1.emit('timer:start', { mode: 'stopwatch', activity: '任务分段A', activityVisible: true, taskId: focusTask.id });
+    await splitStartP;
+    await sleep(11000);
+    const splitActivityP = waitFor(su1, 'timer:activityUpdated', (d) => d.taskId === focusTaskB.id && d.activity === '任务分段B');
+    su1.emit('timer:activity', { taskId: focusTaskB.id, activity: '任务分段B' });
+    await splitActivityP;
+    await sleep(11000);
+    const splitStopP = waitFor(su1, 'timer:cancelled');
+    su1.emit('timer:stop');
+    await splitStopP;
+    const sessionsAfterSplit = await api('/api/stats/sessions?limit=50', { token: t1 });
+    const segmentA = sessionsAfterSplit.data.sessions.find((s) => s.activity === '任务分段A');
+    const segmentB = sessionsAfterSplit.data.sessions.find((s) => s.activity === '任务分段B');
+    check(Boolean(segmentA) && Boolean(segmentB)
+      && segmentA.taskId === focusTask.id && segmentB.taskId === focusTaskB.id
+      && segmentA.durationSeconds >= 10 && segmentA.durationSeconds <= 13
+      && segmentB.durationSeconds >= 10 && segmentB.durationSeconds <= 13,
+    '专注中切换任务会分别结算两段时长，不会全部归到最后一个任务');
 
     console.log(`\n===== 测试结果：通过 ${passed} 项，失败 ${failed} 项 =====`);
     if (failed > 0) process.exitCode = 1;

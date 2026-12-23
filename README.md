@@ -7,7 +7,7 @@ React 18 + Express + Socket.IO + SQLite 全栈项目，从数据库设计、JWT 
 ![技术栈](https://img.shields.io/badge/React_18-Vite_6-2F725D?style=flat-square)
 ![后端](https://img.shields.io/badge/Express_4-Socket.IO_4-2F725D?style=flat-square)
 ![数据库](https://img.shields.io/badge/SQLite-@libsql/client-2F725D?style=flat-square)
-![测试](https://img.shields.io/badge/server_npm_test-127_assertions-D98B2B?style=flat-square)
+![测试](https://img.shields.io/badge/server_npm_test-130_assertions-D98B2B?style=flat-square)
 
 ---
 
@@ -46,7 +46,7 @@ v5 围绕四条原则设计：
 3. **目标、计划、专注形成闭环**：个人主页维护长期目标 → 阶段目标 → 每日任务三层计划，每日任务可直接带入计时器，专注时长自动回写到任务与科目占比；计划仅自己可见。
 4. **像一个真正能给朋友用的产品**：完整好友与 1v1 私聊、房间码、房主免密邀请链接、定向邀请、移动端优先布局、可安装 PWA、Render 一键部署配置。
 
-同时，它也是一个面向考研复试展示的**全栈作品集项目**：功能闭环、有真实设计取舍、有数据库与实时通信细节、有 127 项自动化测试与部署文档。
+同时，它也是一个面向考研复试展示的**全栈作品集项目**：功能闭环、有真实设计取舍、有数据库与实时通信细节、有 130 项自动化测试与部署文档。
 
 ---
 
@@ -75,7 +75,7 @@ v5 围绕四条原则设计：
 | 数据备份 | 管理员在管理面板一键备份 / 列表 / 下载；`VACUUM INTO` 在线备份；自动保留最近 7 份 |
 | 演示模式 | 独立演示库与一键 seed（默认不污染真实数据）；固定好友码 / 房间码 / 邀请令牌与相对今天生成的日期，方便 README、截图与验收 |
 | 部署 | Docker 多阶段构建、docker compose、数据卷持久化；新增 `render.yaml` 与 Render 公网部署指南（免费套餐 / 持久盘说明） |
-| 测试 | `server/test/smoke.test.js`：HTTP + Socket.IO 共 127 项断言 |
+| 测试 | `server/test/smoke.test.js`：HTTP + Socket.IO 共 130 项断言 |
 
 ---
 
@@ -150,7 +150,7 @@ Linux 服务器部署、HTTPS / Caddy、备份恢复步骤见 [`docs/deploy-linu
 
 | 层级 | 技术选型 |
 | --- | --- |
-| 前端 | React 18、React Router 6、Tailwind CSS 3、Vite 6、Socket.IO Client |
+| 前端 | React 18、React Router 7、Tailwind CSS 3、Vite 6、Socket.IO Client |
 | 后端 | Node.js、Express 4、Socket.IO 4、helmet、内存限流 |
 | 数据库 | SQLite（`@libsql/client`，本地文件 / Turso / Docker 数据卷 / Render 容器盘） |
 | 认证 | JWT（jsonwebtoken）+ bcryptjs |
@@ -200,7 +200,7 @@ virtual-study-room/
 │   ├── socket/handlers.js        # 个人计时器状态机、正在做什么、成员、聊天、重连、排行榜
 │   ├── utils/                    # codes.js（好友码/房间码/邀请令牌）、time.js、inviteView.js
 │   ├── scripts/                  # seed-demo.js / start-demo.js / backup.js
-│   └── test/smoke.test.js        # 127 项 HTTP + Socket.IO 断言
+│   └── test/smoke.test.js        # 130 项 HTTP + Socket.IO 断言
 └── client/
     ├── public/                   # icon / manifest / sw.js
     └── src/
@@ -225,9 +225,9 @@ virtual-study-room/
 - **事件单播**：每个连接加入自己的 `user:${userId}` 房间，`timer:started / timer:tick / timer:phaseChange / timer:cancelled / timer:activityUpdated` 只发给本人及其多标签页，**不广播给同房间其他人**。
 - **状态广播**：同房间其他人只通过 `member:status / member:activity / members:update` 看到状态徽标与「正在做什么」的可见结果，看不到你的倒计时。
 - **正在做什么**：专注时可绑定今日任务或自由填写（≤40 字），并实时切换可见性。服务端只在「focusing 且可见」时把 `activity` 下发 / 广播给同房间成员；暂停、休息时只显示「专注中 / 休息中」，不泄露内容。可见性偏好会记住，下次开始聚焦默认沿用，并写入 `focus_sessions`。
-- **任务联动**：`timer:activity` 支持 `taskId`，绑定任务后计时快照携带 `taskId / taskTitle / taskSubject`；结算时把 `taskId / taskTitle / subject / activity` 写入 `focus_sessions`，并回写任务累计专注时长与本周科目占比。
+- **任务联动**：`timer:activity` 支持 `taskId`，绑定任务后计时快照携带 `taskId / taskTitle / taskSubject`；结算时把 `taskId / taskTitle / subject / activity` 写入 `focus_sessions`，并回写任务累计专注时长与本周科目占比。专注中切换任务会先结算旧任务分段，再从切换时刻创建新分段，避免整段时长归到最后一个任务。
 - **阶段转换**：番茄钟专注结束自动进入个人休息并结算；休息结束回到 `idle`；倒计时到 0 回到 `idle` 并结算；正计时需手动结束。
-- **暂停与断线**：暂停冻结剩余时间与累计时长；最后一个连接断开时置为 `paused(offline)`，重连后恢复；离线期间不计时。
+- **暂停与断线**：暂停冻结剩余时间与累计时长；暂停后直接结束只落库暂停前累计的 running 时长，不补记暂停间隔；最后一个连接断开时置为 `paused(offline)`，重连后恢复，离线期间不计时。
 - **结算**：离开房间、取消计时、结束计时或房间被关闭时清理计时器并写入 `focus_sessions`（≥10 秒才落库）。
 
 > 计时状态保存在单进程内存中，个人本地使用 / 单容器部署完全足够；若未来多实例水平扩展，需要把 `userTimers`、`userSockets`、`userRooms` 迁移到 Redis 等共享存储。
@@ -263,7 +263,7 @@ virtual-study-room/
 - **房间页移动端（< md）**：`h-dvh` 纵向布局；顶部紧凑栏（离开 / 房间名 / 可复制房间码 / 勿扰 / 白噪音 / 更多操作）；上半屏固定计时器与「正在做什么」（最大 58dvh 内部滚动）；下半屏 3 Tab：**计时**（今日任务可点选带入 + 独立计时 + 亮屏提示）、**聊天**（带未读徽标）、**房间**（成员 / 排行榜 / 房间信息与邀请）。
 - **桌面端**：保留三栏布局，顶部增加房间码复制与屏幕常亮徽标；头像菜单进入好友页；专注视图全屏。
 - **Screen Wake Lock**：仅专注中请求；监听 `visibilitychange` 重新申请；结束 / 退出时释放；浏览器不支持或拒绝时自动降级为提示，不影响计时。专注视图显示「屏幕常亮中」。
-- **Web Share**：周报优先 `navigator.canShare({ files })` + `navigator.share` 调起系统分享；不支持或用户取消时降级为下载 PNG。
+- **Web Share**：周报优先 `navigator.canShare({ files })` + `navigator.share` 调起系统分享；不支持或分享失败时降级为下载 PNG；用户主动取消系统分享时不重复下载。
 
 ### 6. 断线、重连与数据口径
 
@@ -296,13 +296,13 @@ cd server
 npm test
 ```
 
-`smoke.test.js` 会在临时目录创建独立 SQLite 数据库，以 `PORT=3199` 启动子进程，依次验证 127 项断言：
+`smoke.test.js` 会在临时目录创建独立 SQLite 数据库，以 `PORT=3199` 启动子进程，依次验证 130 项断言：
 
 - **[1]–[10] 基础回归**：注册配置 / 邀请码 / 密码长度 / 安全头 / 请求体上限；房间创建与字段脱敏、密码房校验、满员判断；Socket 进房、个人计时器隔离、专注期可聊天、暂停冻结 / 继续、断线冻结 + 重连恢复、离开删除成员 / 房主转让 / 空房归档保留历史；大厅 `rooms:changed`；周目标与月历；管理员在线备份 / 列表 / 下载 / 防穿越。
 - **[11] 好友全套**：注册返回 6 位好友码；`/auth/me` 与 `/friends` 返回好友码；好友码 / 完整昵称精确搜索（模糊片段不命中）；申请备注、pending_out、同意、删除、拒绝、重发、撤回；拉黑 / 双向关系限制 / 解除；双向申请自动通过；非好友私聊 403；私聊收发、未读、已读、fromMe。
 - **[12] 房间码与邀请**：房间码生成 / 查询 / 重置权限 / 旧码失效；房主 `invite_token` 与非房主不泄露；邀请链接重置 / 旧链接 404 / 免密加入；密码房缺密码创建被拒；公开房定向邀请免密、重复 409、非好友 403、非被邀请人 403、接受加入；密码房房主邀请免密、非房主邀请需密码（无 / 错 403、正确 200）。
 - **[13] 三层学习计划**：今天 / 明天返回；长期 / 阶段 / 独立目标创建；手动进度兜底；长期取阶段平均；有任务后自动进度与完成联动；今日未完成一键顺延只移未完成项；计划仅自己可见；删除目标。
-- **[14] Socket 与隐私**：房主 `room:state` 带 `invite_token`、非房主不带；`timer:started` 返回 activity / taskId / taskTitle / taskSubject；同屋 focusing 可见活动；专注中切换不可见后成员列表与 `member:activity` 均为 null；切回可见并切任务实时广播；1v1 私聊 `private:message` 只推接收方；结束计时结算≥10 秒；非专注态修改活动报错；任务累计 `focusedSeconds`；dashboard `subjectStats` 科目占比；专注记录 `taskId / taskTitle / subject / activity`。
+- **[14] Socket 与隐私**：房主 `room:state` 带 `invite_token`、非房主不带；`timer:started` 返回 activity / taskId / taskTitle / taskSubject；同屋 focusing 可见活动；专注中切换不可见后成员列表与 `member:activity` 均为 null；切回可见并切任务实时广播；1v1 私聊 `private:message` 只推接收方；结束计时结算≥10 秒；非专注态修改活动报错；任务累计 `focusedSeconds`；dashboard `subjectStats` 科目占比；专注记录 `taskId / taskTitle / subject / activity`；暂停后直接结束不补记暂停间隔；任务 A → B 在切换点分别结算两段专注记录。
 
 前端构建验证：
 
@@ -326,11 +326,18 @@ npm run build
 - 生产环境弱 / 默认 `JWT_SECRET` 拒绝启动；支持 `REGISTER_CODE` 注册邀请码。
 - 登录 30 次 / 15 分钟 / IP、注册 10 次 / 小时 / IP 内存限流；放在反向代理后设置 `TRUST_PROXY=1`。
 - 已知边界：计时器状态在单进程内存，重启服务会清空中进行中的计时（已结算记录已落库）；聊天仅支持文字；私聊为简单 1v1，不做群聊 / 图片 / 撤回；好友申请和邀请不做推送通知；不做公网多租户与高并发承诺。
+- 生产依赖已完成安全升级：Express 4.22.3、Socket.IO / Client 4.8.3、Axios 1.23.0、React Router 7.18.8；客户端与服务端 `npm audit` 均为 0 vulnerabilities。
 - `.gitignore` 已排除本地数据库、备份、`.env`、截图临时产物等；`demo-studyroom.db` 也不入库。
 
 ---
 
 ## 更新记录
+
+### v5.0.1（2026-12-23）最终复核与安全更新
+
+- **依赖安全**：服务端 Express 升级至 4.22.3、Socket.IO 至 4.8.3，并更新 `body-parser / qs / proxy-addr / ws` 等传递依赖；前端 Axios 升级至 1.23.0、Socket.IO Client 至 4.8.3、React Router 升级至 7.18.8。两端 `npm audit` 均为 0 vulnerabilities。
+- **复核修正**：修复正计时暂停后直接结束仍补记暂停间隔的问题；修复专注中切换任务会把整段时长归到最后一个任务的问题，现按切换点拆分专注记录。目标 / 任务标题输入长度与服务端统一为 40 字；好友搜索输入限制与注册昵称上限统一为 20 字；viewport 增加 `viewport-fit=cover`，让 iOS 安全区变量实际生效；修正 Web Share 主动取消行为的文档口径。
+- **回归验证**：新增 20 字合法昵称精确搜索、暂停后直接结束不计暂停间隔、切换任务分别结算两段时长共 3 项断言，服务端 130 项全部通过；React Router 7 下补充 Landing、登录、主页计划、好友 Link 导航、邀请深链、房间码进房、移动端底部导航共 8 项浏览器复核，全部通过且无运行时异常 / `console.error`；前端 155 modules 构建通过。
 
 ### v5.0（2026-12-22）好友、计划与移动端大版本
 
@@ -341,7 +348,7 @@ npm run build
 - **专注增强**：计时器支持绑定今日任务、自由填写「正在做什么」（≤40 字）、随时切换同屋可见 / 仅显示专注中、专注中实时修改、刷新重连恢复、下次默认沿用上次内容；写入 `focus_sessions`；成员列表展示可见活动；新增 `timer:activity` / `timer:activityUpdated` / `member:activity` / `private:message` / `room:invite` 等实时事件。
 - **统计增强**：dashboard 返回本周科目专注占比 `subjectStats`；最近记录与任务专注时长联动；周报支持 Web Share（降级下载 PNG）。
 - **移动端重构**：底部 3 Tab（主页 / 大厅 / 好友）；房间页移动端顶部紧凑栏 + 上半屏固定计时器 / 正在做什么 + 下半屏 3 Tab（计时 / 聊天带未读 / 房间）；统计四卡在窄屏改为纵向排布避免数值省略；安全区与触摸滚动优化；专注时接入 Screen Wake Lock（能力检测降级）。
-- **演示数据与测试**：`seed-demo.js` 升级为 9 个演示账号、6 间房、好友 / 申请 / 黑名单 / 私聊 / 邀请 / 三层计划 / 科目记录；`smoke.test.js` 扩展到 127 项断言并全部通过；前端构建通过（139 modules）。
+- **演示数据与测试**：`seed-demo.js` 升级为 9 个演示账号、6 间房、好友 / 申请 / 黑名单 / 私聊 / 邀请 / 三层计划 / 科目记录；`smoke.test.js` 扩展到 130 项断言并全部通过；前端构建通过（155 modules）。
 - **部署与文档**：新增 `render.yaml` 与 `docs/deploy-render.md`（Blueprint 一键部署、环境变量、免费休眠 / 临时盘说明与付费持久盘步骤）；Dockerfile 补齐 `server/utils` 目录拷贝；README 与截图更新到 v5。
 
 ### v4.0（2026-12-20）UI v4 与作品集包装

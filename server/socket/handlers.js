@@ -190,8 +190,11 @@ async function endFocusSession(userId, timer = null) {
   const now = new Date();
   const lastTick = new Date(session.lastTickAt);
   const accumulated = session.accumulated || 0;
-  const elapsed = Math.floor((now.getTime() - lastTick.getTime()) / 1000);
-  const totalSeconds = accumulated + elapsed;
+  // 暂停 / 离线暂停期间不计时：lastTickAt 已在暂停时结算并冻结，结束时只补记仍 running 的部分
+  const elapsed = timer?.phase === 'paused'
+    ? 0
+    : Math.floor((now.getTime() - lastTick.getTime()) / 1000);
+  const totalSeconds = accumulated + Math.max(0, elapsed);
 
   if (totalSeconds >= 10) {
     await stmts.insertFocusSession(
@@ -802,34 +805,37 @@ function setupSocketHandlers(io) {
         return socket.emit('error', { message: '只有专注中才能修改正在做什么' });
       }
 
-      const session = activeFocusSessions.get(userId);
+      let session = activeFocusSessions.get(userId);
+      let nextTask;
+      let hasTaskChange = false;
       // 专注中也可以切换关联任务；taskId 传空表示脱离任务、只保留自由填写的内容
       if (data.taskId !== undefined) {
         if (data.taskId) {
-          const task = await stmts.findTaskById(Number(data.taskId), userId);
-          if (!task) {
+          nextTask = await stmts.findTaskById(Number(data.taskId), userId);
+          if (!nextTask) {
             return socket.emit('error', { message: '所选任务不存在或已删除' });
           }
-          timer.taskId = task.id;
-          timer.taskTitle = task.title;
-          timer.taskSubject = task.subject || null;
-          if (typeof data.activity !== 'string' && !timer.activity) {
-            timer.activity = task.title;
-          }
-          if (session) {
-            session.taskId = task.id;
-            session.taskTitle = task.title;
-            session.subject = task.subject || session.subject || null;
-          }
         } else {
-          timer.taskId = null;
-          timer.taskTitle = null;
-          timer.taskSubject = null;
-          if (session) {
-            session.taskId = null;
-            session.taskTitle = null;
-            session.subject = null;
-          }
+          nextTask = null;
+        }
+        const nextTaskId = nextTask ? nextTask.id : null;
+        hasTaskChange = (timer.taskId || null) !== nextTaskId;
+        // 切换任务时先结算旧任务，再从当前时刻开启新分段，避免整段时长都归到最后一个任务。
+        // endFocusSession 会识别 paused，暂停中切换也不会把暂停间隔算进去。
+        if (hasTaskChange && session) {
+          await endFocusSession(userId, timer);
+          session = null;
+        }
+        timer.taskId = nextTaskId;
+        timer.taskTitle = nextTask ? nextTask.title : null;
+        timer.taskSubject = nextTask ? (nextTask.subject || null) : null;
+        if (nextTask && typeof data.activity !== 'string' && !timer.activity) {
+          timer.activity = nextTask.title;
+        }
+        if (session) {
+          session.taskId = timer.taskId;
+          session.taskTitle = timer.taskTitle;
+          session.subject = timer.taskSubject;
         }
       }
 
@@ -843,6 +849,10 @@ function setupSocketHandlers(io) {
       }
       if (typeof data.activityVisible === 'boolean') {
         timer.activityVisible = data.activityVisible;
+      }
+      if (hasTaskChange) {
+        // 新分段从任务切换后的状态开始；若当前为暂停态，resumeFocusSession 会在继续时重置计时起点。
+        startFocusSession(userId, roomId, timer);
       }
 
       const snapshot = buildTimerSnapshot(timer);

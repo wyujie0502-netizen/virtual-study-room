@@ -417,6 +417,7 @@ export default function FriendsPage() {
                 placeholder="输入 6 位好友码，或对方的完整昵称"
                 inputClassName="py-2"
                 aria-label="搜索好友"
+                maxLength={20}
               />
             </div>
             <Button type="submit" loading={searching} className="sm:w-auto">

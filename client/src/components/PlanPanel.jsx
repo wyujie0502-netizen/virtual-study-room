@@ -127,7 +127,7 @@ function GoalModal({ open, mode, goalType, initial, longTermGoals, today, onClos
             <Icon name="alertCircle" className="mt-0.5 h-4 w-4 flex-shrink-0" /><span>{error}</span>
           </div>
         )}
-        <Input label="目标标题" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={isStage ? '例如：完成 408 数据结构一轮' : '例如：2028 考研上岸'} maxLength={60} autoFocus />
+        <Input label="目标标题" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={isStage ? '例如：完成 408 数据结构一轮' : '例如：2028 考研上岸'} maxLength={40} autoFocus />
         <label className="block">
           <span className="mb-1.5 block text-sm font-medium text-ink-700">说明（可选）</span>
           <textarea
@@ -255,7 +255,7 @@ function TaskModal({ open, mode, initial, defaultDate, stageGoals, onClose, onSa
             <Icon name="alertCircle" className="mt-0.5 h-4 w-4 flex-shrink-0" /><span>{error}</span>
           </div>
         )}
-        <Input label="任务内容" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="例如：408 真题 2020 选择题" maxLength={80} autoFocus />
+        <Input label="任务内容" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="例如：408 真题 2020 选择题" maxLength={40} autoFocus />
         <div className="grid grid-cols-2 gap-3">
           <Input label="科目（可选）" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="408 / 数学 / 英语" maxLength={20} list="plan-subject-list" />
           <Input label="预计时长（分钟）" type="number" min="0" max="1440" value={estimatedMinutes} onChange={(e) => setEstimatedMinutes(e.target.value)} placeholder="如 60" />
